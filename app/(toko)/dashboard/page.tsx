@@ -13,8 +13,10 @@ export default function DashboardPage() {
 
   useEffect(() => {
     const hari = todayIso();
-    db().from("penjualan").select("grand_total").eq("tanggal", hari).then(({ data }) => {
-      setJualHari((data ?? []).reduce((s, r) => s + Number(r.grand_total), 0));
+    semua<{ grand_total: number }>((dari, sampai) =>
+      db().from("penjualan").select("grand_total").eq("tanggal", hari).order("id").range(dari, sampai)
+    ).then((data) => {
+      setJualHari(data.reduce((s, r) => s + Number(r.grand_total), 0));
     });
     db().from("penjualan").select("nomor_nota,grand_total").order("created_at", { ascending: false }).limit(5).then(({ data }) => {
       setTerakhir((data ?? []) as { nomor_nota: string; grand_total: number }[]);
@@ -29,17 +31,15 @@ export default function DashboardPage() {
           .map((p) => ({ nama: p.nama, stok: Number(p.stok) }))
       );
     });
-    db().from("penjualan").select("grand_total,dibayar,retur_penjualan(total)").then(({ data }) => {
-      setPiutang(
-        ((data ?? []) as { grand_total: number; dibayar: number; retur_penjualan: { total: number }[] }[])
-          .reduce((s, r) => s + sisaTagihan(r.grand_total, r.dibayar, r.retur_penjualan.reduce((a, x) => a + Number(x.total), 0)), 0)
-      );
+    semua<{ grand_total: number; dibayar: number; retur_penjualan: { total: number }[] }>((dari, sampai) =>
+      db().from("penjualan").select("grand_total,dibayar,retur_penjualan(total)").neq("status_bayar", "lunas").order("id").range(dari, sampai)
+    ).then((data) => {
+      setPiutang(data.reduce((s, r) => s + sisaTagihan(r.grand_total, r.dibayar, (r.retur_penjualan ?? []).reduce((a, x) => a + Number(x.total), 0)), 0));
     });
-    db().from("pembelian").select("total,dibayar,retur_pembelian(total)").then(({ data }) => {
-      setHutang(
-        ((data ?? []) as { total: number; dibayar: number; retur_pembelian: { total: number }[] }[])
-          .reduce((s, r) => s + sisaTagihan(r.total, r.dibayar, r.retur_pembelian.reduce((a, x) => a + Number(x.total), 0)), 0)
-      );
+    semua<{ total: number; dibayar: number; retur_pembelian: { total: number }[] }>((dari, sampai) =>
+      db().from("pembelian").select("total,dibayar,retur_pembelian(total)").neq("status_bayar", "lunas").order("id").range(dari, sampai)
+    ).then((data) => {
+      setHutang(data.reduce((s, r) => s + sisaTagihan(r.total, r.dibayar, (r.retur_pembelian ?? []).reduce((a, x) => a + Number(x.total), 0)), 0));
     });
   }, []);
 

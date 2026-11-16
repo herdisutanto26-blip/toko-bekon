@@ -33,7 +33,7 @@ export default function ProdukPage() {
   async function fetchData() {
     setLoading(true);
     const toko = supabase.schema("toko");
-    const [produk, { data: kategori }, { data: satuan }] = await Promise.all([
+    const [produk, { data: kategori }, { data: satuan }, kemasan] = await Promise.all([
       semua<Produk>((dari, sampai) =>
         toko
           .from("produk")
@@ -44,19 +44,14 @@ export default function ProdukPage() {
       ),
       toko.from("kategori_produk").select("*").order("nama"),
       toko.from("satuan").select("*").order("nama"),
-    ]);
-    let kemasan: ProdukKemasan[] = [];
-    try {
-      kemasan = await semua<ProdukKemasan>((dari, sampai) =>
+      semua<ProdukKemasan>((dari, sampai) =>
         toko
           .from("produk_kemasan")
           .select("id, produk_id, satuan, harga_jual, konversi")
           .order("produk_id")
           .range(dari, sampai)
-      );
-    } catch {
-      kemasan = [];
-    }
+      ).catch(() => [] as ProdukKemasan[]),
+    ]);
     const grup = new Map<string, ProdukKemasan[]>();
     for (const baris of kemasan) {
       const daftar = grup.get(baris.produk_id) ?? [];
