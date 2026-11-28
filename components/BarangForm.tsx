@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { LembarCetak, TombolCetak } from "@/components/Cetak";
 import InputUang from "@/components/InputUang";
 import { db, rpc, semua } from "@/lib/api";
 import { formatRp, todayIso } from "@/lib/format";
@@ -63,7 +64,7 @@ function daftarPilihan(item: ProdukRingkas): Pilihan[] {
   }));
 }
 
-type Pihak = { id: string; nama: string };
+type Pihak = { id: string; nama: string; telepon?: string | null; alamat?: string | null };
 type CaraBayar = "kasir" | "transfer" | "tempo";
 
 const REKENING = [
@@ -116,7 +117,7 @@ export default function BarangForm({
     ).then(setProduk);
     const table = jual ? "pelanggan" : "supplier";
     semua<Pihak>((dari, sampai) =>
-      db().from(table).select("id,nama").eq("aktif", true).order("nama").range(dari, sampai)
+      db().from(table).select("id,nama,telepon,alamat").eq("aktif", true).order("nama").range(dari, sampai)
     ).then(setPihak);
   }, [jual]);
 
@@ -469,7 +470,11 @@ export default function BarangForm({
       </div>
       <div className="flex items-center justify-between gap-3">
         <p className="font-semibold text-gray-800">Total {formatRp(grand)}</p>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <TombolCetak
+            disabled={!baris.some((b) => b.produk_id && Number(b.qty) > 0)}
+            className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-semibold text-gray-800 disabled:cursor-not-allowed disabled:opacity-40"
+          />
           {onBatal && (
             <button type="button" onClick={onBatal} className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700">
               Batal
@@ -485,7 +490,71 @@ export default function BarangForm({
           </button>
         </div>
       </div>
+      <LembarNota
+        jual={jual}
+        nomor={nomorNota || nomor}
+        tanggal={tanggal}
+        pihak={pihak.find((p) => p.id === pihakId) ?? null}
+        baris={baris}
+        produk={produk}
+        total={total}
+        diskon={Number(diskon || 0)}
+        grand={grand}
+        catatan={catatan}
+      />
     </div>
+  );
+}
+
+function LembarNota({
+  jual,
+  nomor,
+  tanggal,
+  pihak,
+  baris,
+  produk,
+  total,
+  diskon,
+  grand,
+  catatan,
+}: {
+  jual: boolean;
+  nomor: string;
+  tanggal: string;
+  pihak: Pihak | null;
+  baris: Baris[];
+  produk: ProdukRingkas[];
+  total: number;
+  diskon: number;
+  grand: number;
+  catatan: string;
+}) {
+  const isi = baris.filter((b) => b.produk_id && Number(b.qty) > 0);
+  return (
+    <LembarCetak
+      judul={jual ? "Nota Penjualan" : "Nota Pembelian"}
+      nomor={nomor}
+      tanggal={tanggal}
+      pihakLabel={jual ? "Pelanggan" : "Supplier"}
+      pihak={pihak?.nama || (jual ? "Umum" : "Supplier belum dipilih")}
+      alamat={pihak?.alamat ?? undefined}
+      telepon={pihak?.telepon ?? undefined}
+      baris={isi.map((b) => {
+        const item = produk.find((p) => p.id === b.produk_id);
+        const pilihan = item ? daftarPilihan(item).find((p) => p.satuan === b.satuan) ?? daftarPilihan(item)[0] : null;
+        const jumlah = Number(b.qty || 0) * Number(b.harga || 0);
+        return {
+          key: b.key,
+          nama: pilihan ? labelPilihan(pilihan) : "Barang",
+          qty: `${Number(b.qty)}${b.satuan ? ` ${b.satuan}` : ""}`,
+          harga: formatRp(Number(b.harga || 0)),
+          jumlah: formatRp(jumlah),
+        };
+      })}
+      tambahan={jual && diskon > 0 ? [{ label: "Subtotal", nilai: formatRp(total) }, { label: "Diskon", nilai: formatRp(diskon) }] : undefined}
+      total={grand}
+      catatan={catatan}
+    />
   );
 }
 

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
+import { LembarCetak, RekapDaftar, TombolCetak } from "@/components/Cetak";
 import PesananForm from "@/components/PesananForm";
 import { PilihBuku, type Buku } from "@/components/PilihBuku";
 import SaringTanggal from "@/components/SaringTanggal";
@@ -188,8 +189,10 @@ export default function PesananPage() {
     setSegar((n) => n + 1);
   }
 
+  const daftarCetak = buku === "umum" ? soTampil : poTampil;
   return (
     <div>
+      <div className="no-print">
       <div className="mb-4 flex items-center justify-between gap-3">
         <h1 className="text-2xl font-bold text-gray-800">Pesanan Penjualan</h1>
         {buku === "umum" && (
@@ -224,6 +227,7 @@ export default function PesananPage() {
           className="w-72 rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
         />
         <SaringTanggal dari={dari} sampai={sampai} onDari={setDari} onSampai={setSampai} />
+        <TombolCetak disabled={memuat || daftarCetak.length === 0} className="ml-auto rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-semibold text-gray-800 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40" />
       </div>
       {memuat ? (
         <p className="text-sm text-gray-500">Memuat data...</p>
@@ -353,6 +357,7 @@ export default function PesananPage() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="font-semibold text-gray-800">Total {formatRp(Number(poBuka.total))}</p>
             <div className="flex flex-wrap gap-2">
+              <TombolCetak className="rounded-lg border border-gray-300 px-3 py-2 text-sm font-semibold text-gray-800" />
               <button
                 type="button"
                 disabled={sibuk === poBuka.po_id}
@@ -371,7 +376,55 @@ export default function PesananPage() {
               </button>
             </div>
           </div>
+          <LembarCetak
+            judul="Pesanan Penjualan Bekon"
+            nomor={poBuka.nomor_po}
+            tanggal={poBuka.tanggal}
+            pihakLabel="Pelanggan"
+            pihak={poBuka.nama_pemilik || "Bekon"}
+            alamat={[poBuka.nomor_pengajuan, labelProyek(poBuka.kode_proyek, poBuka.nama_pemilik)].filter(Boolean).join(" · ")}
+            baris={poBuka.baris.map((baris, i) => ({
+              key: `${poBuka.po_id}-${i}`,
+              nama: baris.nama,
+              qty: `${Number(baris.qty)} ${baris.satuan}`.trim(),
+              harga: formatRp(Number(baris.harga)),
+              jumlah: formatRp(Number(baris.qty) * Number(baris.harga)),
+            }))}
+            total={Number(poBuka.total)}
+          />
         </Dialog>
+      )}
+      </div>
+      {!memuat && !tambah && !ubahId && !poBuka && daftarCetak.length > 0 && (
+        buku === "umum" ? (
+          <RekapDaftar
+            judul="Pesanan Penjualan"
+            dari={dari}
+            sampai={sampai}
+            cari={kata}
+            ringkas={`${soTampil.length} pesanan menunggu · ${formatRp(soTampil.reduce((sum, row) => sum + Number(row.total), 0))}`}
+            kolom={["Nomor SO", "Tanggal", "Pelanggan", "Total"]}
+            kanan={[3]}
+            baris={soTampil.map((row) => ({
+              key: row.id,
+              sel: [row.nomor_so, row.tanggal, row.pelanggan?.nama ?? "Umum", formatRp(Number(row.total))],
+            }))}
+          />
+        ) : (
+          <RekapDaftar
+            judul="Pesanan Penjualan Bekon"
+            dari={dari}
+            sampai={sampai}
+            cari={kata}
+            ringkas={`${poTampil.length} pesanan · ${formatRp(poTampil.reduce((sum, row) => sum + Number(row.total), 0))}`}
+            kolom={["Nomor", "Tanggal", "Proyek", "Total"]}
+            kanan={[3]}
+            baris={poTampil.map((row) => ({
+              key: row.po_id,
+              sel: [row.nomor_po, row.tanggal, labelProyek(row.kode_proyek, row.nama_pemilik) || "Tanpa proyek", formatRp(Number(row.total))],
+            }))}
+          />
+        )
       )}
     </div>
   );

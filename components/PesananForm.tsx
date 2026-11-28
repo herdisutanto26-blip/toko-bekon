@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { LembarCetak, TombolCetak } from "@/components/Cetak";
 import InputUang from "@/components/InputUang";
 import { db, rpc, semua } from "@/lib/api";
 import { formatRp, todayIso } from "@/lib/format";
@@ -25,10 +26,11 @@ type Pilihan = {
   satuan: string;
   konversi: number;
   hargaJual: number;
+  hargaBeli: number;
   stok: number;
 };
 type Baris = { key: string; produk_id: string; satuan: string; konversi: string; qty: string; harga: string };
-type Pihak = { id: string; nama: string };
+type Pihak = { id: string; nama: string; telepon?: string | null; alamat?: string | null };
 
 function daftarPilihan(item: ProdukRingkas): Pilihan[] {
   const kemasan = [...(item.kemasan ?? [])].sort((a, b) => {
@@ -37,8 +39,11 @@ function daftarPilihan(item: ProdukRingkas): Pilihan[] {
     return kb - ka || a.satuan.localeCompare(b.satuan, "id");
   });
   const sumber = kemasan.length > 0
-    ? kemasan.map((k) => ({ satuan: k.satuan, konversi: Number(k.konversi) > 0 ? Number(k.konversi) : 1, hargaJual: Number(k.harga_jual) }))
-    : [{ satuan: item.satuan?.nama ?? "", konversi: 1, hargaJual: Number(item.harga_jual) }];
+    ? kemasan.map((k) => {
+        const konversi = Number(k.konversi) > 0 ? Number(k.konversi) : 1;
+        return { satuan: k.satuan, konversi, hargaJual: Number(k.harga_jual), hargaBeli: Number(item.harga_beli) * konversi };
+      })
+    : [{ satuan: item.satuan?.nama ?? "", konversi: 1, hargaJual: Number(item.harga_jual), hargaBeli: Number(item.harga_beli) }];
   return sumber.map((k) => ({
     id: item.id,
     nama: item.nama,
@@ -46,6 +51,7 @@ function daftarPilihan(item: ProdukRingkas): Pilihan[] {
     satuan: k.satuan,
     konversi: k.konversi,
     hargaJual: k.hargaJual,
+    hargaBeli: k.hargaBeli,
     stok: item.stok,
   }));
 }
@@ -185,14 +191,136 @@ function CariBarang({
   );
 }
 
+function CariNama({
+  daftar,
+  nilai,
+  onPilih,
+}: {
+  daftar: Pihak[];
+  nilai: string;
+  onPilih: (id: string) => void;
+}) {
+  const terpilih = daftar.find((p) => p.id === nilai) ?? null;
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [teks, setTeks] = useState("");
+  const [buka, setBuka] = useState(false);
+  const [aktif, setAktif] = useState(0);
+  const [kotak, setKotak] = useState<{ top?: number; bottom?: number; left: number; width: number } | null>(null);
+  const kata = teks.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const hasil = useMemo(() => {
+    const bagian = teks.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (bagian.length === 0) return [];
+    return daftar
+      .filter((p) => {
+        const nama = p.nama.toLowerCase();
+        return bagian.every((kataBagian) => nama.includes(kataBagian));
+      })
+      .slice(0, 20);
+  }, [daftar, teks]);
+  const jumlah = hasil.length;
+
+  function pilih(id: string, nama: string) {
+    onPilih(id);
+    setTeks(nama);
+    setBuka(false);
+  }
+
+  useLayoutEffect(() => {
+    if (!buka) return;
+    function ukur() {
+      const el = inputRef.current;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      const ruangBawah = window.innerHeight - r.bottom;
+      const bukaKeAtas = ruangBawah < 220 && r.top > ruangBawah;
+      setKotak(bukaKeAtas
+        ? { bottom: window.innerHeight - r.top + 4, left: r.left, width: r.width }
+        : { top: r.bottom + 4, left: r.left, width: r.width });
+    }
+    ukur();
+    window.addEventListener("scroll", ukur, true);
+    window.addEventListener("resize", ukur);
+    return () => {
+      window.removeEventListener("scroll", ukur, true);
+      window.removeEventListener("resize", ukur);
+    };
+  }, [buka, teks, hasil.length]);
+
+  const menu = buka && kotak ? createPortal(
+    <div
+      style={{ top: kotak.top, bottom: kotak.bottom, left: kotak.left, width: kotak.width }}
+      className="fixed z-[70] max-h-60 overflow-auto rounded-lg border border-gray-200 bg-white shadow-lg"
+    >
+      {kata.length < 1 ? (
+        <p className="px-3 py-2 text-xs text-gray-500">Ketik untuk menyaring nama.</p>
+      ) : hasil.length === 0 ? (
+        <p className="px-3 py-2 text-xs text-gray-500">Tidak ada nama dengan kata itu.</p>
+      ) : (
+        hasil.map((p, i) => (
+          <button
+            key={p.id}
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onMouseEnter={() => setAktif(i)}
+            onClick={() => pilih(p.id, p.nama)}
+            className={`block w-full px-3 py-2 text-left text-sm ${i === aktif ? "bg-orange-50" : "hover:bg-gray-50"}`}
+          >
+            {p.nama}
+          </button>
+        ))
+      )}
+    </div>,
+    document.body
+  ) : null;
+
+  return (
+    <div className="relative mt-1">
+      <input
+        ref={inputRef}
+        value={buka || !terpilih ? teks : terpilih.nama}
+        onChange={(e) => {
+          setTeks(e.target.value);
+          setBuka(true);
+          setAktif(0);
+          if (nilai) onPilih("");
+        }}
+        onFocus={(e) => {
+          setTeks(terpilih ? terpilih.nama : teks);
+          setBuka(true);
+          e.currentTarget.select();
+        }}
+        onBlur={() => window.setTimeout(() => setBuka(false), 120)}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown") {
+            e.preventDefault();
+            setBuka(true);
+            setAktif((i) => Math.min(i + 1, Math.max(jumlah - 1, 0)));
+          } else if (e.key === "ArrowUp") {
+            e.preventDefault();
+            setAktif((i) => Math.max(i - 1, 0));
+          } else if (e.key === "Enter" && buka && hasil[aktif]) {
+            e.preventDefault();
+            pilih(hasil[aktif].id, hasil[aktif].nama);
+          } else if (e.key === "Escape") setBuka(false);
+        }}
+        placeholder="Ketik nama supplier"
+        className="w-full border border-gray-300 rounded-lg px-3 py-2"
+      />
+      {menu}
+    </div>
+  );
+}
+
 export default function PesananForm({
   pesananId,
+  beli = false,
   onBatal,
   onTersimpan,
 }: {
   pesananId?: string;
+  beli?: boolean;
   onBatal: () => void;
-  onTersimpan: (hasil: { nomor: string; penjualanId?: string }) => void;
+  onTersimpan: (hasil: { nomor: string; penjualanId?: string; pembelianId?: string }) => void;
 }) {
   const { user } = useAuth();
   const [produk, setProduk] = useState<ProdukRingkas[]>([]);
@@ -216,17 +344,19 @@ export default function PesananForm({
         .range(dari, sampai)
     ).then(setProduk);
     semua<Pihak>((dari, sampai) =>
-      db().from("pelanggan").select("id,nama").eq("aktif", true).order("nama").range(dari, sampai)
+      db().from(beli ? "supplier" : "pelanggan").select("id,nama,telepon,alamat").eq("aktif", true).order("nama").range(dari, sampai)
     ).then(setPihak);
-  }, []);
+  }, [beli]);
 
   useEffect(() => {
     if (!pesananId) return;
     let batal = false;
     setSiap(false);
     db()
-      .from("pesanan_penjualan")
-      .select("nomor_so,tanggal,pelanggan_id,catatan,pesanan_penjualan_item(produk_id,qty,satuan,konversi,harga_satuan)")
+      .from(beli ? "pesanan_pembelian" : "pesanan_penjualan")
+      .select(beli
+        ? "nomor_pb,tanggal,supplier_id,catatan,pesanan_pembelian_item(produk_id,qty,satuan,konversi,harga_satuan)"
+        : "nomor_so,tanggal,pelanggan_id,catatan,pesanan_penjualan_item(produk_id,qty,satuan,konversi,harga_satuan)")
       .eq("id", pesananId)
       .maybeSingle()
       .then(({ data, error: err }) => {
@@ -237,16 +367,19 @@ export default function PesananForm({
           return;
         }
         const row = data as {
-          nomor_so: string;
+          nomor_so?: string;
+          nomor_pb?: string;
           tanggal: string;
-          pelanggan_id: string | null;
+          pelanggan_id?: string | null;
+          supplier_id?: string | null;
           catatan: string | null;
-          pesanan_penjualan_item: { produk_id: string; qty: number; satuan: string | null; konversi: number | null; harga_satuan: number }[];
+          pesanan_penjualan_item?: { produk_id: string; qty: number; satuan: string | null; konversi: number | null; harga_satuan: number }[];
+          pesanan_pembelian_item?: { produk_id: string; qty: number; satuan: string | null; konversi: number | null; harga_satuan: number }[];
         };
-        const item = row.pesanan_penjualan_item ?? [];
-        setNomor(row.nomor_so);
+        const item = (beli ? row.pesanan_pembelian_item : row.pesanan_penjualan_item) ?? [];
+        setNomor((beli ? row.nomor_pb : row.nomor_so) ?? "");
         setTanggal(row.tanggal);
-        setPihakId(row.pelanggan_id ?? "");
+        setPihakId((beli ? row.supplier_id : row.pelanggan_id) ?? "");
         setCatatan(row.catatan ?? "");
         setBaris(item.length > 0 ? item.map((barisItem, i) => ({
           key: `awal-${i}`,
@@ -259,7 +392,7 @@ export default function PesananForm({
         setSiap(true);
       });
     return () => { batal = true; };
-  }, [pesananId]);
+  }, [pesananId, beli]);
 
   const total = useMemo(
     () => baris.reduce((sum, b) => sum + Number(b.qty || 0) * Number(b.harga || 0), 0),
@@ -285,21 +418,37 @@ export default function PesananForm({
       setError("Isi minimal satu barang");
       return;
     }
-    if (lanjut && !window.confirm("Catat pesanan ini menjadi nota penjualan? Stok akan berkurang.")) return;
+    if (beli && !pihakId) {
+      setError("Pilih supplier");
+      return;
+    }
+    if (lanjut && !window.confirm(beli
+      ? "Catat pesanan ini menjadi nota pembelian? Stok akan bertambah."
+      : "Catat pesanan ini menjadi nota penjualan? Stok akan berkurang.")) return;
     setSaving(true);
     try {
-      const id = await rpc("simpan_pesanan_penjualan", {
+      const id = await rpc(beli ? "simpan_pesanan_pembelian" : "simpan_pesanan_penjualan", {
         id: pesananId,
         tanggal,
-        pelanggan_id: pihakId,
+        pelanggan_id: beli ? undefined : pihakId,
+        supplier_id: beli ? pihakId : undefined,
         catatan,
         dicatat_oleh: user?.nama ?? "",
         items,
       });
-      const { data } = await db().from("pesanan_penjualan").select("nomor_so").eq("id", id).maybeSingle();
-      const nomorSo = (data as { nomor_so?: string } | null)?.nomor_so ?? nomor;
+      const { data } = await db()
+        .from(beli ? "pesanan_pembelian" : "pesanan_penjualan")
+        .select(beli ? "nomor_pb" : "nomor_so")
+        .eq("id", id)
+        .maybeSingle();
+      const nomorSo = (data as { nomor_so?: string; nomor_pb?: string } | null)?.[beli ? "nomor_pb" : "nomor_so"] ?? nomor;
       if (!lanjut) {
         onTersimpan({ nomor: nomorSo || "tersimpan" });
+        return;
+      }
+      if (beli) {
+        const pembelianId = await rpc("jadi_pembelian_dari_po", { id, dicatat_oleh: user?.nama ?? "" });
+        onTersimpan({ nomor: nomorSo || "tersimpan", pembelianId });
         return;
       }
       const penjualanId = await rpc("jadi_penjualan_dari_so", { id, dicatat_oleh: user?.nama ?? "" });
@@ -317,7 +466,7 @@ export default function PesananForm({
     setSaving(true);
     setError("");
     try {
-      await rpc("batal_pesanan_penjualan", { id: pesananId });
+      await rpc(beli ? "batal_pesanan_pembelian" : "batal_pesanan_penjualan", { id: pesananId });
       onTersimpan({ nomor: nomor ? `${nomor} dibatalkan` : "Pesanan dibatalkan" });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal membatalkan");
@@ -337,13 +486,17 @@ export default function PesananForm({
           <input type="date" value={tanggal} onChange={(e) => setTanggal(e.target.value)} className="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2" />
         </label>
         <label className="text-sm text-gray-600 md:col-span-2">
-          Pelanggan (kosongkan jika umum)
-          <select value={pihakId} onChange={(e) => setPihakId(e.target.value)} className="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2">
-            <option value="">— Umum —</option>
-            {pihak.map((p) => (
-              <option key={p.id} value={p.id}>{p.nama}</option>
-            ))}
-          </select>
+          {beli ? "Supplier" : "Pelanggan (kosongkan jika umum)"}
+          {beli ? (
+            <CariNama daftar={pihak} nilai={pihakId} onPilih={setPihakId} />
+          ) : (
+            <select value={pihakId} onChange={(e) => setPihakId(e.target.value)} className="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2">
+              <option value="">— Umum —</option>
+              {pihak.map((p) => (
+                <option key={p.id} value={p.id}>{p.nama}</option>
+              ))}
+            </select>
+          )}
         </label>
       </div>
       <div className="space-y-2 mb-4">
@@ -358,7 +511,7 @@ export default function PesananForm({
                 produk_id: pilihan?.id ?? "",
                 satuan: pilihan?.satuan ?? "",
                 konversi: pilihan ? String(pilihan.konversi) : "1",
-                harga: pilihan ? String(Math.round(pilihan.hargaJual)) : r.harga,
+                harga: pilihan ? String(Math.round(beli ? pilihan.hargaBeli : pilihan.hargaJual)) : r.harga,
               } : r))}
             />
             <input value={b.qty} onChange={(e) => setBaris((rows) => rows.map((r) => r.key === b.key ? { ...r, qty: e.target.value } : r))} className="col-span-2 border border-gray-300 rounded-lg px-3 py-2 text-sm" placeholder="Qty" />
@@ -377,6 +530,10 @@ export default function PesananForm({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="font-semibold text-gray-800">Total {formatRp(total)}</p>
         <div className="flex flex-wrap gap-2">
+          <TombolCetak
+            disabled={!baris.some((b) => b.produk_id && Number(b.qty) > 0)}
+            className="rounded-lg border border-gray-300 px-3 py-2 text-sm font-semibold text-gray-800 disabled:cursor-not-allowed disabled:opacity-40"
+          />
           {pesananId && (
             <button type="button" onClick={batalkan} disabled={saving} className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 disabled:opacity-50">
               Batalkan
@@ -389,10 +546,65 @@ export default function PesananForm({
             {saving ? "Menyimpan..." : "Simpan"}
           </button>
           <button type="button" onClick={() => simpan(true)} disabled={saving || user?.latihan} className="rounded-lg bg-orange-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">
-            Masuk penjualan
+            {beli ? "Masuk pembelian" : "Masuk penjualan"}
           </button>
         </div>
       </div>
+      <LembarPesanan
+        beli={beli}
+        nomor={nomor}
+        tanggal={tanggal}
+        pihak={pihak.find((p) => p.id === pihakId) ?? null}
+        catatan={catatan}
+        baris={baris}
+        produk={produk}
+      />
     </div>
+  );
+}
+
+function LembarPesanan({
+  beli,
+  nomor,
+  tanggal,
+  pihak,
+  catatan,
+  baris,
+  produk,
+}: {
+  beli: boolean;
+  nomor: string;
+  tanggal: string;
+  pihak: Pihak | null;
+  catatan: string;
+  baris: Baris[];
+  produk: ProdukRingkas[];
+}) {
+  const isi = baris.filter((b) => b.produk_id && Number(b.qty) > 0);
+  return (
+    <LembarCetak
+      judul={beli ? "Pesanan Pembelian" : "Pesanan Penjualan"}
+      nomor={nomor}
+      tanggal={tanggal}
+      pihakLabel={beli ? "Kepada supplier" : "Pelanggan"}
+      pihak={pihak?.nama || (beli ? "Supplier belum dipilih" : "Umum")}
+      alamat={pihak?.alamat ?? undefined}
+      telepon={pihak?.telepon ?? undefined}
+      baris={isi.map((b) => {
+        const item = produk.find((p) => p.id === b.produk_id);
+        const pilihan = item ? daftarPilihan(item).find((p) => p.satuan === b.satuan) ?? daftarPilihan(item)[0] : null;
+        const jumlah = Number(b.qty || 0) * Number(b.harga || 0);
+        return {
+          key: b.key,
+          nama: pilihan ? labelPilihan(pilihan) : "Barang",
+          qty: `${Number(b.qty)}${b.satuan ? ` ${b.satuan}` : ""}`,
+          harga: formatRp(Number(b.harga || 0)),
+          jumlah: formatRp(jumlah),
+        };
+      })}
+      total={isi.reduce((sum, b) => sum + Number(b.qty || 0) * Number(b.harga || 0), 0)}
+      catatan={catatan}
+      kaki={beli ? "Mohon pesanan ini disiapkan dan dikirim sesuai rincian di atas. Harap konfirmasi bila ada barang yang tidak dapat dipenuhi." : "Pesanan ini belum mengurangi stok. Stok berkurang setelah masuk penjualan."}
+    />
   );
 }

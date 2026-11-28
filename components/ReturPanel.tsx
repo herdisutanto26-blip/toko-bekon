@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { LembarCetak, RekapDaftar, TombolCetak } from "@/components/Cetak";
 import { db, rpc, semua } from "@/lib/api";
 import { formatRp, todayIso } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
@@ -46,6 +47,7 @@ export default function ReturPanel({ mode }: { mode: "jual" | "beli" }) {
   const [sampai, setSampai] = useState("");
   const [sunting, setSunting] = useState(0);
   const [qtyAwal, setQtyAwal] = useState<Record<string, string> | null>(null);
+  const [pihakRetur, setPihakRetur] = useState("");
 
   function muatRiwayat() {
     const tabel = jual ? "retur_penjualan" : "retur_pembelian";
@@ -178,6 +180,7 @@ export default function ReturPanel({ mode }: { mode: "jual" | "beli" }) {
     setCatatan("");
     setReturId("");
     setNomorRetur("");
+    setPihakRetur("");
     setQtyAwal(null);
     setTambah(true);
   }
@@ -211,6 +214,7 @@ export default function ReturPanel({ mode }: { mode: "jual" | "beli" }) {
     setQtyAwal(peta);
     setSunting((n) => n + 1);
     setNomorRetur(row.nomor);
+    setPihakRetur(row.pihak);
     setNotaAsal(row.nota);
     setTanggal(isi.tanggal);
     setCatatan(isi.catatan ?? "");
@@ -224,8 +228,13 @@ export default function ReturPanel({ mode }: { mode: "jual" | "beli" }) {
     : nota;
   const saring = Boolean(dari || sampai);
 
+  const isiCetak = baris.filter((b) => Number(qty[b.id] || 0) > 0);
+  const totalCetak = isiCetak.reduce((sum, b) => sum + Number(qty[b.id] || 0) * Number(b.harga_satuan), 0);
+  const judul = jual ? "Retur Penjualan" : "Retur Pembelian";
+
   return (
     <div>
+      <div className="no-print">
       <div className="mb-4 flex items-center justify-between gap-3">
         <h1 className="text-2xl font-bold text-gray-800">{jual ? "Retur Penjualan" : "Retur Pembelian"}</h1>
         <button
@@ -238,8 +247,9 @@ export default function ReturPanel({ mode }: { mode: "jual" | "beli" }) {
       </div>
       {error && !tambah && <p className="text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2 mb-3">{error}</p>}
       {info && <p className="text-sm text-green-700 bg-green-50 rounded-lg px-3 py-2 mb-3">{info}</p>}
-      <div className="mb-4">
+      <div className="mb-4 flex flex-wrap items-end gap-3">
         <SaringTanggal dari={dari} sampai={sampai} onDari={setDari} onSampai={setSampai} />
+        <TombolCetak disabled={riwayat.length === 0} className="ml-auto rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-semibold text-gray-800 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40" />
       </div>
       {tambah && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-3 sm:items-center sm:p-4">
@@ -300,7 +310,11 @@ export default function ReturPanel({ mode }: { mode: "jual" | "beli" }) {
                 Catatan
                 <input value={catatan} onChange={(e) => setCatatan(e.target.value)} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2" />
               </label>
-              <div className="flex justify-end gap-2">
+              <div className="flex flex-wrap justify-end gap-2">
+                <TombolCetak
+                  disabled={isiCetak.length === 0}
+                  className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-semibold text-gray-800 disabled:cursor-not-allowed disabled:opacity-40"
+                />
                 <button type="button" onClick={() => setTambah(false)} className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700">
                   Batal
                 </button>
@@ -308,6 +322,25 @@ export default function ReturPanel({ mode }: { mode: "jual" | "beli" }) {
                   {saving ? "Menyimpan..." : returId ? "Simpan perubahan" : "Simpan retur"}
                 </button>
               </div>
+              {tambah && (
+                <LembarCetak
+                  judul={judul}
+                  nomor={nomorRetur}
+                  tanggal={tanggal}
+                  pihakLabel={jual ? "Pelanggan" : "Supplier"}
+                  pihak={pihakRetur || "—"}
+                  alamat={notaAsal ? `Nota asal ${notaAsal}` : undefined}
+                  baris={isiCetak.map((b) => ({
+                    key: b.id,
+                    nama: b.produk?.nama ?? "Barang",
+                    qty: String(Number(qty[b.id] || 0)),
+                    harga: formatRp(Number(b.harga_satuan)),
+                    jumlah: formatRp(Number(qty[b.id] || 0) * Number(b.harga_satuan)),
+                  }))}
+                  total={totalCetak}
+                  catatan={catatan}
+                />
+              )}
             </div>
           </div>
         </div>
@@ -339,6 +372,21 @@ export default function ReturPanel({ mode }: { mode: "jual" | "beli" }) {
             </tbody>
           </table>
         </div>
+      )}
+      </div>
+      {riwayat.length > 0 && !tambah && (
+        <RekapDaftar
+          judul={judul}
+          dari={dari}
+          sampai={sampai}
+          ringkas={`${riwayat.length} retur · ${formatRp(riwayat.reduce((sum, row) => sum + Number(row.total), 0))}`}
+          kolom={["Nomor", "Tanggal", "Nota asal", jual ? "Pelanggan" : "Supplier", "Total"]}
+          kanan={[4]}
+          baris={riwayat.map((row) => ({
+            key: row.id,
+            sel: [row.nomor, row.tanggal, row.nota, row.pihak, formatRp(row.total)],
+          }))}
+        />
       )}
     </div>
   );

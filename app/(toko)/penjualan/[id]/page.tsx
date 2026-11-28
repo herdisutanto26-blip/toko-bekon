@@ -71,13 +71,115 @@ function jumlah(n: number) {
 }
 
 function Garis() {
-  return <div className="my-1.5 border-t border-dashed border-gray-500" />;
+  return <div className="garis-nota my-1.5 border-t border-dashed border-gray-500" />;
+}
+
+const GAYA_NOTA = `
+.nota-pos {
+  width: 72mm !important;
+  max-width: 72mm !important;
+  margin: 0 auto !important;
+  padding: 0 1.5mm 0 !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: #fff !important;
+  color: #000 !important;
+  font-family: Arial, Helvetica, sans-serif !important;
+  font-size: 13px !important;
+  font-weight: 400 !important;
+  line-height: 1.2 !important;
+  letter-spacing: 0 !important;
+  -webkit-font-smoothing: none !important;
+  -moz-osx-font-smoothing: unset !important;
+  text-rendering: optimizeSpeed !important;
+  print-color-adjust: exact !important;
+  -webkit-print-color-adjust: exact !important;
+}
+.nota-pos * {
+  color: #000 !important;
+  border-color: #000 !important;
+  font-weight: 400 !important;
+  -webkit-font-smoothing: none !important;
+  text-rendering: optimizeSpeed !important;
+}
+.nota-pos .font-bold,
+.nota-pos .font-bold * {
+  font-weight: 600 !important;
+}
+.nota-pos svg {
+  height: 7mm !important;
+  width: auto !important;
+  filter: brightness(0) !important;
+}
+.nota-pos .mb-1 { margin-bottom: 0.4mm !important; }
+.nota-pos .mt-1 { margin-top: 0 !important; }
+.nota-pos .garis-nota {
+  margin: 0.6mm 0 !important;
+  border-top: 1px solid #000 !important;
+}
+`.trim();
+
+function tinggiNota(px: number) {
+  const isi = Math.ceil((px * 25.4) / 96 + 2);
+  if (isi > 200) return isi <= 210 ? 210 : 297;
+  return Math.max(80, Math.ceil(isi / 10) * 10);
+}
+
+function tulisTinggiKertas(mm: number) {
+  let slot = document.getElementById("ukuran-kertas-nota");
+  if (!slot) {
+    slot = document.createElement("style");
+    slot.id = "ukuran-kertas-nota";
+  }
+  document.body.appendChild(slot);
+  slot.textContent = `@media print { @page { size: 72mm ${mm}mm; margin: 0; } }`;
+}
+
+function ukurNota() {
+  const nota = document.querySelector<HTMLElement>(".nota-pos");
+  if (!nota) return 0;
+  const salin = nota.cloneNode(true) as HTMLElement;
+  salin.classList.remove("nota-pos");
+  salin.classList.add("nota-ukur");
+  salin.setAttribute("aria-hidden", "true");
+  salin.style.cssText = "position:fixed;left:0;top:0;width:72mm;visibility:hidden;pointer-events:none;";
+  document.body.appendChild(salin);
+  const px = salin.getBoundingClientRect().height;
+  salin.remove();
+  const mm = tinggiNota(px);
+  tulisTinggiKertas(mm);
+  return mm;
+}
+
+async function siapkanKertas(mm: number) {
+  if (!mm || (location.hostname !== "localhost" && location.hostname !== "127.0.0.1")) return;
+  const batas = new AbortController();
+  const timer = window.setTimeout(() => batas.abort(), 4000);
+  try {
+    await fetch("/api/kertas-nota", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mm }),
+      signal: batas.signal,
+    });
+  } catch {
+    // Dialog tetap dibuka dengan kertas yang terakhir berhasil dipilih.
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+async function cetakNota() {
+  const mm = ukurNota();
+  await siapkanKertas(mm);
+  window.print();
 }
 
 function Meta({ k, v }: { k: string; v: string }) {
   return (
     <div className="flex gap-1">
-      <span className="w-[4.6rem] shrink-0">{k}</span>
+      <span className="w-[5.5rem] shrink-0 whitespace-nowrap">{k}</span>
       <span className="shrink-0">:</span>
       <span className="min-w-0 flex-1 break-words">{v}</span>
     </div>
@@ -174,7 +276,7 @@ export default function NotaJualPage() {
     const q = new URLSearchParams(window.location.search);
     if (q.get("cetak") !== "1") return;
     const timer = window.setTimeout(() => {
-      window.print();
+      cetakNota();
       q.delete("cetak");
       const sisaQuery = q.toString();
       window.history.replaceState(null, "", `${window.location.pathname}${sisaQuery ? `?${sisaQuery}` : ""}`);
@@ -200,22 +302,29 @@ export default function NotaJualPage() {
     <div>
       <style>{`
         @media print {
-          @page { size: 80mm auto; margin: 2mm; }
-          html, body { width: 80mm !important; margin: 0 !important; background: #fff !important; }
-          .nota-pos {
-            width: 72mm !important;
-            max-width: 72mm !important;
+          html:has(.nota-pos),
+          html:has(.nota-pos) body,
+          html:has(.nota-pos) body > div,
+          html:has(.nota-pos) body > div > div,
+          html:has(.nota-pos) main,
+          html:has(.nota-pos) main > div {
+            display: block !important;
+            width: 80mm !important;
+            height: auto !important;
+            min-height: 0 !important;
+            max-height: none !important;
+            flex: none !important;
+            overflow: visible !important;
             margin: 0 !important;
             padding: 0 !important;
-            border: none !important;
-            border-radius: 0 !important;
-            box-shadow: none !important;
-            font-size: 11px !important;
-            line-height: 1.35 !important;
+            background: #fff !important;
+            border: 0 !important;
           }
+          ${GAYA_NOTA}
         }
+        ${GAYA_NOTA.replaceAll(".nota-pos", ".nota-ukur")}
       `}</style>
-      <button onClick={() => window.print()} className="no-print mb-1 bg-orange-600 text-white px-4 py-2 rounded-lg text-sm">
+      <button onClick={cetakNota} className="no-print mb-1 bg-orange-600 text-white px-4 py-2 rounded-lg text-sm">
         Cetak nota
       </button>
       <p className="no-print mb-4 text-xs text-gray-500">Kertas printer POS 80 mm. Alamat, telepon, dan teks bawah diisi di menu Data toko.</p>

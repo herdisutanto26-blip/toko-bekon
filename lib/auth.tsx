@@ -187,6 +187,8 @@ export function boleh(user: SesiPengguna, href: string) {
     const cocok = user.menu_izin.some((k) => href === k || href.startsWith(k + "/"));
     if (cocok) return true;
     if ((href === "/pesanan" || href.startsWith("/pesanan/")) && user.menu_izin.includes("/dari-bekon")) return true;
+    if ((href === "/pesanan-pembelian" || href.startsWith("/pesanan-pembelian/")) && user.menu_izin.includes("/pembelian")) return true;
+    if ((href === "/kas-kasir" || href.startsWith("/kas-kasir/")) && user.menu_izin.includes("/penjualan")) return true;
     if (href === "/akuntansi/akun-perkiraan" && user.menu_izin.includes("/akuntansi/akun-kas")) return true;
     return href.startsWith("/akuntansi") && user.menu_izin.includes("/laporan");
   }

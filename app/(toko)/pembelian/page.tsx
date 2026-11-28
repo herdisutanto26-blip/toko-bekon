@@ -2,10 +2,11 @@
 
 import { useEffect, useState } from "react";
 import BarangForm from "@/components/BarangForm";
+import { RekapDaftar, TombolCetak } from "@/components/Cetak";
 import SaringTanggal from "@/components/SaringTanggal";
 import { Daftar } from "../penjualan/page";
 import { db } from "@/lib/api";
-import { pesanError, sisaTagihan } from "@/lib/format";
+import { formatRp, pesanError, sisaTagihan } from "@/lib/format";
 
 type Row = {
   id: string;
@@ -104,6 +105,7 @@ export default function PembelianPage() {
 
   return (
     <div>
+      <div className="no-print">
       <div className="mb-4 flex items-center justify-between gap-3">
         <h1 className="text-2xl font-bold text-gray-800">Pembelian</h1>
         <button
@@ -124,6 +126,7 @@ export default function PembelianPage() {
           className="w-72 rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
         />
         <SaringTanggal dari={dari} sampai={sampai} onDari={setDari} onSampai={setSampai} />
+        <TombolCetak disabled={memuat || daftar.length === 0} className="ml-auto rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-semibold text-gray-800 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40" />
       </div>
       {error && <p className="text-sm text-red-600 mb-3">{error}</p>}
       {memuat ? (
@@ -183,6 +186,22 @@ export default function PembelianPage() {
             </div>
           </div>
         </div>
+      )}
+      </div>
+      {!memuat && !tambah && !ubahId && daftar.length > 0 && (
+        <RekapDaftar
+          judul="Pembelian"
+          dari={dari}
+          sampai={sampai}
+          cari={kata}
+          ringkas={`${daftar.length} nota · ${formatRp(daftar.reduce((sum, row) => sum + Number(row.total), 0))} · sisa ${formatRp(daftar.reduce((sum, row) => sum + Number(row.sisa), 0))}`}
+          kolom={["Nomor", "Tanggal", "Supplier", "Total", "Sisa", "Status"]}
+          kanan={[3, 4]}
+          baris={daftar.map((row) => ({
+            key: row.id,
+            sel: [row.nomor, row.tanggal, row.pihak, formatRp(row.total), formatRp(row.sisa), row.status.replace("_", " ")],
+          }))}
+        />
       )}
     </div>
   );

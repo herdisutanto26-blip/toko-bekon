@@ -1,0 +1,236 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState, type ReactNode } from "react";
+import PesananForm from "@/components/PesananForm";
+import SaringTanggal from "@/components/SaringTanggal";
+import { db } from "@/lib/api";
+import { formatRp, pesanError } from "@/lib/format";
+
+type Pb = {
+  id: string;
+  nomor_pb: string;
+  tanggal: string;
+  total: number;
+  supplier: { nama: string } | null;
+};
+
+function Dialog({
+  judul,
+  onTutup,
+  children,
+}: {
+  judul: string;
+  onTutup: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-3 sm:items-center sm:p-4">
+      <div className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
+        <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
+          <h2 className="font-semibold text-gray-900">{judul}</h2>
+          <button type="button" onClick={onTutup} className="inline-flex h-10 w-10 items-center justify-center text-2xl leading-none text-gray-900" aria-label="Tutup">×</button>
+        </div>
+        <div className="overflow-y-auto px-5 py-5">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+export default function PesananPembelianPage() {
+  const [cari, setCari] = useState("");
+  const [rows, setRows] = useState<Pb[]>([]);
+  const [memuat, setMemuat] = useState(true);
+  const [error, setError] = useState("");
+  const [sukses, setSukses] = useState("");
+  const [tambah, setTambah] = useState(false);
+  const [ubahId, setUbahId] = useState<string | null>(null);
+  const [segar, setSegar] = useState(0);
+  const [dari, setDari] = useState("");
+  const [sampai, setSampai] = useState("");
+
+  useEffect(() => {
+    let batal = false;
+    setMemuat(true);
+    let q = db()
+      .from("pesanan_pembelian")
+      .select("id,nomor_pb,tanggal,total,supplier(nama)")
+      .eq("status", "menunggu");
+    if (dari) q = q.gte("tanggal", dari);
+    if (sampai) q = q.lte("tanggal", sampai);
+    q.order("tanggal", { ascending: false })
+      .order("id")
+      .limit(dari || sampai ? 500 : 200)
+      .then(({ data, error: err }) => {
+        if (batal) return;
+        if (err) setError(pesanError(err.message));
+        else {
+          setRows((data ?? []) as unknown as Pb[]);
+          setError("");
+        }
+        setMemuat(false);
+      });
+    return () => { batal = true; };
+  }, [dari, sampai, segar]);
+
+  const kata = cari.trim().toLowerCase();
+  const tampil = kata
+    ? rows.filter((row) => row.nomor_pb.toLowerCase().includes(kata) || (row.supplier?.nama ?? "").toLowerCase().includes(kata))
+    : rows;
+
+  function selesai(hasil: { nomor: string; pembelianId?: string }) {
+    setTambah(false);
+    setUbahId(null);
+    setSukses(hasil.pembelianId ? `${hasil.nomor} masuk ke pembelian.` : `Tersimpan: ${hasil.nomor}`);
+    setSegar((n) => n + 1);
+  }
+
+  return (
+    <div>
+      <style>{`@media print { @page { size: A4; margin: 12mm; } }`}</style>
+      <div className="no-print">
+      <div className="mb-4 flex items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold text-gray-800">Pesanan Pembelian</h1>
+        <button
+          type="button"
+          onClick={() => { setSukses(""); setUbahId(null); setTambah(true); }}
+          className="rounded-lg bg-orange-600 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-700"
+        >
+          Tambah
+        </button>
+      </div>
+      <p className="mb-4 max-w-2xl text-sm text-gray-500">
+        Pesanan ke supplier. Stok belum bertambah. Setelah barang sampai, buka pesanan lalu masukkan ke pembelian.
+      </p>
+      {error && <p className="mb-3 text-sm text-red-600">{error}</p>}
+      {sukses && (
+        <p className="mb-3 text-sm text-green-700">
+          {sukses}{" "}
+          {sukses.includes("pembelian") && <Link href="/pembelian" className="underline">Lihat pembelian</Link>}
+        </p>
+      )}
+      <div className="mb-4 flex flex-wrap items-end gap-3">
+        <input
+          type="text"
+          placeholder="Cari nomor PB atau supplier..."
+          value={cari}
+          onChange={(e) => setCari(e.target.value)}
+          className="w-72 rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
+        />
+        <SaringTanggal dari={dari} sampai={sampai} onDari={setDari} onSampai={setSampai} />
+        <button
+          type="button"
+          onClick={() => window.print()}
+          disabled={memuat || tampil.length === 0}
+          title="Membuka dialog cetak. Pilih Simpan sebagai PDF untuk menyimpan file."
+          className="ml-auto rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-semibold text-gray-800 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          Cetak / PDF
+        </button>
+      </div>
+      {memuat ? (
+        <p className="text-sm text-gray-500">Memuat data...</p>
+      ) : error ? null : tampil.length === 0 ? (
+        <div className="rounded-xl border border-gray-200 bg-white p-8 text-center text-gray-400">
+          {kata || dari || sampai ? "Tidak ada pesanan pada saringan ini" : "Belum ada pesanan pembelian yang menunggu"}
+        </div>
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-gray-200 bg-white">
+          <table className="w-full text-sm">
+            <thead className="border-b border-gray-200 bg-gray-50">
+              <tr>
+                {["Nomor PB", "Tanggal", "Supplier", "Total"].map((h) => (
+                  <th key={h} className="px-4 py-3 text-left font-medium text-gray-600">{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-100">
+              {tampil.map((row) => (
+                <tr
+                  key={row.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => { setSukses(""); setTambah(false); setUbahId(row.id); }}
+                  onKeyDown={(e) => { if (e.key === "Enter") { setSukses(""); setTambah(false); setUbahId(row.id); } }}
+                  className="cursor-pointer hover:bg-gray-50"
+                >
+                  <td className="px-4 py-3 font-medium text-orange-700">{row.nomor_pb}</td>
+                  <td className="px-4 py-3">{row.tanggal}</td>
+                  <td className="px-4 py-3">{row.supplier?.nama ?? "—"}</td>
+                  <td className="px-4 py-3">{formatRp(Number(row.total))}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {tambah && (
+        <Dialog judul="Pesanan pembelian baru" onTutup={() => setTambah(false)}>
+          <PesananForm beli onBatal={() => setTambah(false)} onTersimpan={selesai} />
+        </Dialog>
+      )}
+      {ubahId && (
+        <Dialog judul="Ubah pesanan pembelian" onTutup={() => setUbahId(null)}>
+          <PesananForm key={ubahId} beli pesananId={ubahId} onBatal={() => setUbahId(null)} onTersimpan={selesai} />
+        </Dialog>
+      )}
+      </div>
+      {!memuat && !tambah && !ubahId && tampil.length > 0 && (
+        <RekapDaftar rows={tampil} dari={dari} sampai={sampai} cari={kata} />
+      )}
+    </div>
+  );
+}
+
+function teksPeriode(dari: string, sampai: string) {
+  if (dari && sampai) return `${dari} s.d. ${sampai}`;
+  if (dari) return `mulai ${dari}`;
+  if (sampai) return `sampai ${sampai}`;
+  return "semua tanggal";
+}
+
+function RekapDaftar({
+  rows,
+  dari,
+  sampai,
+  cari,
+}: {
+  rows: Pb[];
+  dari: string;
+  sampai: string;
+  cari: string;
+}) {
+  const total = rows.reduce((sum, row) => sum + Number(row.total), 0);
+  return (
+    <article className="rekap-cetak text-gray-900">
+      <header className="mb-4 border-b border-gray-400 pb-3">
+        <p className="text-sm font-semibold">Toko Bekon</p>
+        <h1 className="text-xl font-bold">Pesanan Pembelian</h1>
+        <p className="mt-1 text-sm">Periode: {teksPeriode(dari, sampai)}</p>
+        {cari && <p className="text-sm">Pencarian: {cari}</p>}
+        <p className="text-sm">{rows.length} pesanan menunggu · {formatRp(total)}</p>
+      </header>
+      <table className="w-full border-collapse text-sm">
+        <thead>
+          <tr className="border-y border-gray-400 text-left">
+            <th className="py-1 pr-3 font-medium">Nomor</th>
+            <th className="py-1 pr-3 font-medium">Tanggal</th>
+            <th className="py-1 pr-3 font-medium">Supplier</th>
+            <th className="py-1 text-right font-medium">Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.id} className="border-b border-gray-200">
+              <td className="py-1 pr-3">{row.nomor_pb}</td>
+              <td className="py-1 pr-3">{row.tanggal}</td>
+              <td className="py-1 pr-3">{row.supplier?.nama ?? "—"}</td>
+              <td className="py-1 text-right">{formatRp(Number(row.total))}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </article>
+  );
+}

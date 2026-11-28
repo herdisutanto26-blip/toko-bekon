@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { db } from "@/lib/api";
-import { muatRugiLaba, type AngkaRugi } from "@/lib/akuntansi";
+import { muatBebanJurnal, muatRugiLaba, type AngkaRugi } from "@/lib/akuntansi";
 import { monthStartIso, pesanError, todayIso } from "@/lib/format";
 import type { AkunPerkiraan } from "@/lib/perkiraan";
 import { jumlahKelompok, Susunan } from "../susunan";
@@ -32,6 +32,7 @@ export default function RugiLabaPage() {
   const [dari, setDari] = useState(monthStartIso());
   const [sampai, setSampai] = useState(todayIso());
   const [angka, setAngka] = useState<AngkaRugi>(kosong);
+  const [bebanJurnal, setBebanJurnal] = useState<Record<string, number>>({});
   const [perkiraan, setPerkiraan] = useState<AkunPerkiraan[]>([]);
   const [memuat, setMemuat] = useState(true);
   const [error, setError] = useState("");
@@ -42,17 +43,20 @@ export default function RugiLabaPage() {
     setError("");
     Promise.all([
       muatRugiLaba(dari, sampai),
+      muatBebanJurnal(dari, sampai),
       db().from("akun_perkiraan").select("id,kode,nama,jenis,induk_id,aktif").eq("aktif", true),
     ])
-      .then(([hasil, akun]) => {
+      .then(([hasil, beban, akun]) => {
         if (batal) return;
         if (akun.error) throw new Error(pesanError(akun.error.message));
         setAngka(hasil);
+        setBebanJurnal(beban);
         setPerkiraan((akun.data ?? []) as AkunPerkiraan[]);
       })
       .catch((err: unknown) => {
         if (!batal) {
           setAngka(kosong);
+          setBebanJurnal({});
           setPerkiraan([]);
           setError(err instanceof Error ? err.message : "Gagal memuat rugi laba");
         }
@@ -67,12 +71,15 @@ export default function RugiLabaPage() {
 
   const nilai = (kode: string) => {
     const kolom = kodeRugi[kode];
-    if (!kolom) return 0;
-    const jumlah = angka[kolom];
-    return kodePengurang.has(kode) ? -jumlah : jumlah;
+    if (kolom) {
+      const jumlah = angka[kolom];
+      return kodePengurang.has(kode) ? -jumlah : jumlah;
+    }
+    return bebanJurnal[kode] ?? 0;
   };
   const pendapatan = jumlahKelompok(perkiraan, "4", nilai);
-  const beban = jumlahKelompok(perkiraan, "5", nilai);
+  const hpp = angka.hppUmum + angka.hppBekon;
+  const bebanUsaha = Object.values(bebanJurnal).reduce((sum, nilaiBeban) => sum + nilaiBeban, 0);
 
   return (
     <div>
@@ -84,11 +91,12 @@ export default function RugiLabaPage() {
           <h2 className="mb-1 font-semibold text-gray-800">Laba kotor</h2>
           <p className="mb-3 text-xs text-gray-400">{dari} s/d {sampai}</p>
           <Susunan daftar={perkiraan} kodeAkar={["4", "5"]} nilai={nilai} />
-          <Baris label="Laba kotor" nilai={pendapatan - beban} tebal garis />
+          <Baris label="Laba kotor" nilai={pendapatan - hpp} tebal garis />
+          {bebanUsaha !== 0 && <Baris label="Laba usaha" nilai={pendapatan - hpp - bebanUsaha} tebal />}
         </section>
       )}
       <Catatan>
-        Susunan dan kode mengikuti Akun Perkiraan. Penjualan dan retur dihitung dari nota pada tanggal di atas. Retur mengurangi pendapatan. Harga pokok memakai harga beli pada baris nota. Beban usaha selain harga pokok belum dicatat, jadi laporan berhenti di laba kotor.
+        Susunan dan kode mengikuti Akun Perkiraan. Penjualan dan retur dihitung dari nota pada tanggal di atas. Retur mengurangi pendapatan. Harga pokok memakai harga beli pada baris nota. Beban operasional memakai pengeluaran kas kasir.
       </Catatan>
     </div>
   );

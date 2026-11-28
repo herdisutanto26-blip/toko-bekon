@@ -16,6 +16,7 @@ export const akunTagihan: SaldoAkun[] = [
 export function labelJenis(jenis: string) {
   if (jenis === "pelunasan_piutang") return "Pelunasan piutang";
   if (jenis === "pelunasan_hutang") return "Pelunasan hutang";
+  if (jenis === "kas_keluar") return "Kas kasir";
   return jenis;
 }
 
@@ -182,6 +183,27 @@ export async function muatRugiLaba(dari: string, sampai: string): Promise<AngkaR
     hppUmum: jumlah(item.filter((r) => !milikBekon(r.penjualan)).map((r) => Number(r.qty) * Number(r.harga_beli))),
     hppBekon: jumlah(item.filter((r) => milikBekon(r.penjualan)).map((r) => Number(r.qty) * Number(r.harga_beli))),
   };
+}
+
+export async function muatBebanJurnal(dari: string, sampai: string) {
+  const rows = await semua<{ tanggal: string; jurnal_baris: { kode: string; debit: number; kredit: number }[] | { kode: string; debit: number; kredit: number } | null }>((from, to) =>
+    db()
+      .from("jurnal")
+      .select("tanggal,jurnal_baris(kode,debit,kredit)")
+      .gte("tanggal", dari)
+      .lte("tanggal", sampai)
+      .order("id")
+      .range(from, to)
+  );
+  const peta: Record<string, number> = {};
+  for (const row of rows) {
+    const daftar = Array.isArray(row.jurnal_baris) ? row.jurnal_baris : row.jurnal_baris ? [row.jurnal_baris] : [];
+    for (const baris of daftar) {
+      if (!baris.kode.startsWith("5-") || baris.kode === "5-1000" || baris.kode === "5-1010") continue;
+      peta[baris.kode] = (peta[baris.kode] ?? 0) + Number(baris.debit) - Number(baris.kredit);
+    }
+  }
+  return peta;
 }
 
 export async function nilaiPersediaan() {
