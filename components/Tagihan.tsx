@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { PilihBuku, type Buku } from "@/components/PilihBuku";
 import { db, rpc, semua } from "@/lib/api";
-import { hutangRinci, muatSusulanBuku, piutangBuku, sisaPiutangAwal } from "@/lib/akuntansi";
+import { hutangRinci, muatSusulanBuku, piutangBuku, rinciMutasiIpos, sisaPiutangAwal } from "@/lib/akuntansi";
 import InputUang from "@/components/InputUang";
 import { formatRp, labelProyek, sisaTagihan, todayIso } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
@@ -33,6 +33,57 @@ const AKUN_KAS = [
   { kode: "1-1172", nama: "Shopee jual" },
 ];
 
+type Bayar = { nomor: string; tanggal: string; nama: string; akun: string; jumlah: number };
+type MentahBayar = {
+  nomor: string;
+  tanggal: string;
+  keterangan: string | null;
+  jurnal_baris: { kode: string; nama: string; debit: number; kredit: number }[] | { kode: string; nama: string; debit: number; kredit: number } | null;
+};
+
+function namaPihak(keterangan: string | null) {
+  const rinci = rinciMutasiIpos(keterangan);
+  const teks = rinci?.keterangan || keterangan || "";
+  const pisah = teks.split(" · ");
+  if (pisah.length > 1) return pisah.slice(1).join(" · ").trim();
+  const pelunasan = teks.match(/^Pelunasan (?:hutang|piutang)\s+([^:]+)/i);
+  return pelunasan?.[1]?.trim() || "";
+}
+
+function susunPembayaran(rows: MentahBayar[]) {
+  const grup = new Map<string, { nomor: string; tanggal: string; nama: string; baris: { kode: string; nama: string; nilai: number }[] }>();
+  for (const row of rows) {
+    const rinci = rinciMutasiIpos(row.keterangan);
+    const nomor = rinci?.nomor || row.nomor;
+    const ada = grup.get(nomor) ?? { nomor, tanggal: row.tanggal, nama: "", baris: [] };
+    if (row.tanggal < ada.tanggal) ada.tanggal = row.tanggal;
+    if (!ada.nama) ada.nama = namaPihak(row.keterangan);
+    const baris = Array.isArray(row.jurnal_baris) ? row.jurnal_baris : row.jurnal_baris ? [row.jurnal_baris] : [];
+    for (const item of baris) {
+      const nilai = Number(item.debit) + Number(item.kredit);
+      if (nilai > 0) ada.baris.push({ kode: item.kode.startsWith("i:") ? item.kode.slice(2) : item.kode, nama: item.nama, nilai });
+    }
+    grup.set(nomor, ada);
+  }
+  return [...grup.values()].map((item) => {
+    const lawan = new Set(["2-2100", "1-1300", "1-1310"]);
+    const kas = item.baris.filter((baris) => baris.kode.startsWith("1-11"));
+    const lain = item.baris.filter((baris) => !baris.kode.startsWith("1-11") && !lawan.has(baris.kode) && baris.kode !== "5-1200");
+    const potongan = item.baris.filter((baris) => baris.kode === "5-1200");
+    const sumber = kas.length > 0 ? kas : lain.length > 0 ? lain : potongan;
+    const akun = new Map<string, number>();
+    for (const baris of sumber) akun.set(baris.nama || baris.kode, (akun.get(baris.nama || baris.kode) ?? 0) + baris.nilai);
+    const daftar = [...akun.entries()];
+    return {
+      nomor: item.nomor,
+      tanggal: item.tanggal,
+      nama: item.nama || "—",
+      akun: daftar.map(([nama]) => nama).join(", ") || "—",
+      jumlah: daftar.reduce((total, [, nilai]) => total + nilai, 0),
+    };
+  }).sort((a, b) => b.tanggal.localeCompare(a.tanggal) || b.nomor.localeCompare(a.nomor));
+}
+
 export default function Tagihan({ mode }: { mode: "piutang" | "hutang" }) {
   const piutang = mode === "piutang";
   const { user } = useAuth();
@@ -49,6 +100,9 @@ export default function Tagihan({ mode }: { mode: "piutang" | "hutang" }) {
   const [memuat, setMemuat] = useState(true);
   const [menyimpan, setMenyimpan] = useState(false);
   const [susulanHutang, setSusulanHutang] = useState(0);
+  const [halaman, setHalaman] = useState<"sisa" | "bayar">("sisa");
+  const [daftarBayar, setDaftarBayar] = useState<Bayar[] | null>(null);
+  const [memuatBayar, setMemuatBayar] = useState(false);
   const bolehBayar = user?.peran === "admin" || user?.peran === "akunting";
 
   function muat() {
@@ -98,6 +152,28 @@ export default function Tagihan({ mode }: { mode: "piutang" | "hutang" }) {
   }
 
   useEffect(() => { muat(); }, [piutang]);
+
+  useEffect(() => {
+    if (halaman !== "bayar") return;
+    let batal = false;
+    setMemuatBayar(true);
+    setError("");
+    const saring = piutang
+      ? 'keterangan.ilike."%Pembayaran Piutang%",keterangan.ilike."%Pelunasan piutang%"'
+      : 'keterangan.ilike."%Pembayaran Hutang%",keterangan.ilike."%Pelunasan hutang%"';
+    semua<MentahBayar>((dari, sampai) =>
+      db()
+        .from("jurnal")
+        .select("nomor,tanggal,keterangan,jurnal_baris(kode,nama,debit,kredit)")
+        .or(saring)
+        .order("tanggal", { ascending: false })
+        .range(dari, sampai)
+    )
+      .then((data) => { if (!batal) setDaftarBayar(susunPembayaran(data)); })
+      .catch((err: unknown) => { if (!batal) setError(err instanceof Error ? err.message : "Gagal memuat pembayaran"); })
+      .finally(() => { if (!batal) setMemuatBayar(false); });
+    return () => { batal = true; };
+  }, [halaman, piutang]);
 
   async function simpanTempo(row: Row, nilai: string) {
     setError("");
@@ -201,23 +277,90 @@ export default function Tagihan({ mode }: { mode: "piutang" | "hutang" }) {
   }
 
   const labelPihak = piutang ? (buku === "bekon" ? "Proyek" : "Pelanggan") : "Supplier";
+  const kataBayar = cari.trim().toLowerCase();
+  const tampilanBayar = (daftarBayar ?? []).filter((r) =>
+    !kataBayar || `${r.nomor} ${r.nama} ${r.akun}`.toLowerCase().includes(kataBayar)
+  );
+  const jumlahDaftar = tampilanBayar.reduce((total, r) => total + r.jumlah, 0);
 
   return (
     <div>
       <h1 className="text-2xl font-bold text-gray-800 mb-4">{piutang ? "Piutang" : "Hutang"}</h1>
-      {piutang && (
+      <div className="mb-4 flex gap-2">
+        {([
+          ["sisa", piutang ? "Sisa piutang" : "Sisa hutang"],
+          ["bayar", "Daftar pembayaran"],
+        ] as const).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => { setHalaman(id); setCari(""); setPilih({}); }}
+            className={`rounded-lg px-3 py-1.5 text-sm font-medium ${halaman === id ? "bg-gray-900 text-white" : "border border-gray-200 bg-white text-gray-700"}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {halaman === "sisa" && piutang && (
         <PilihBuku nilai={buku} onPilih={(nilai) => { setBuku(nilai); setCari(""); setPilih({}); }} />
       )}
       <input
         type="text"
         value={cari}
         onChange={(e) => { setCari(e.target.value); setPilih({}); }}
-        placeholder={piutang ? "Cari pelanggan, proyek, atau nota..." : "Cari supplier atau nota..."}
+        placeholder={
+          halaman === "bayar"
+            ? "Cari nomor, nama, atau rekening..."
+            : piutang
+              ? "Cari pelanggan, proyek, atau nota..."
+              : "Cari supplier atau nota..."
+        }
         className="border border-gray-300 rounded-lg px-3 py-2 text-sm w-full max-w-md mb-4"
       />
       {error && <p className="text-sm text-red-600 mb-3">{error}</p>}
       {info && <p className="text-sm text-green-700 bg-green-50 rounded-lg px-3 py-2 mb-3">{info}</p>}
-      {memuat ? (
+      {halaman === "bayar" ? (
+        memuatBayar || daftarBayar === null ? (
+          <div className="bg-white rounded-xl border border-gray-200 p-8 text-center text-gray-400">Memuat pembayaran...</div>
+        ) : tampilanBayar.length === 0 ? (
+          <div className="bg-white rounded-xl border border-gray-200 p-8 text-center text-gray-400">
+            {kataBayar ? "Tidak ada pembayaran dengan kata itu." : "Belum ada pembayaran."}
+          </div>
+        ) : (
+          <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+            <div className="border-b border-gray-100 px-4 py-3">
+              <p className="text-sm font-medium text-gray-800">
+                {tampilanBayar.length} pembayaran · {formatRp(jumlahDaftar)}
+              </p>
+              <p className="mt-1 text-xs text-gray-500">
+                Pembayaran sejak 1 Januari 2026. Tahun sebelumnya sudah termasuk di saldo awal, jadi tidak ditampilkan satu per satu. Daftar ini tidak mengubah sisa nota.
+              </p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-gray-50">
+                  <tr>
+                    {["Nomor", "Tanggal", piutang ? "Pelanggan" : "Supplier", "Dibayar lewat", "Jumlah"].map((h) => (
+                      <th key={h} className={`px-4 py-3 font-medium text-gray-600 ${h === "Jumlah" ? "text-right" : "text-left"}`}>{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {tampilanBayar.map((r) => (
+                    <tr key={r.nomor}>
+                      <td className="px-4 py-3 whitespace-nowrap">{r.nomor}</td>
+                      <td className="px-4 py-3 whitespace-nowrap">{r.tanggal}</td>
+                      <td className="px-4 py-3">{r.nama}</td>
+                      <td className="px-4 py-3">{r.akun}</td>
+                      <td className="px-4 py-3 whitespace-nowrap text-right">{formatRp(r.jumlah)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )
+      ) : memuat ? (
         <div className="bg-white rounded-xl border border-gray-200 p-8 text-center text-gray-400">Memuat data...</div>
       ) : tampilan.length === 0 ? (
         <div className="bg-white rounded-xl border border-gray-200 p-8 text-center text-gray-400">
