@@ -233,10 +233,12 @@ export default function KasKasirPage() {
   const [jumlahKeluar, setJumlahKeluar] = useState("");
 
   useEffect(() => {
-    db()
-      .from("akun_perkiraan")
-      .select("id,kode,nama,jenis,induk_id,aktif")
-      .eq("aktif", true)
+    void Promise.resolve(
+      db()
+        .from("akun_perkiraan")
+        .select("id,kode,nama,jenis,induk_id,aktif")
+        .eq("aktif", true),
+    )
       .then(({ data }) => setPerkiraan((data ?? []) as AkunPerkiraan[]))
       .catch(() => setPerkiraan([]));
   }, []);
