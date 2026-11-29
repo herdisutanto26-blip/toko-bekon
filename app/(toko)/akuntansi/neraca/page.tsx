@@ -14,6 +14,9 @@ const kosong: AngkaNeraca = {
   hutang: 0,
   stok: 0,
   kasMutasi: {},
+  susulanPersediaan: 0,
+  susulanLaba: 0,
+  susulanHutang: 0,
 };
 
 export default function NeracaPage() {
@@ -67,7 +70,7 @@ export default function NeracaPage() {
         </section>
       )}
       <Catatan>
-        Angka mengikuti laporan neraca iPOS per 30 November 2026. Piutang di neraca adalah saldo buku Rp 516.574.665, bukan jumlah faktur terbuka. Persediaan di neraca adalah saldo buku, bukan stok kali harga beli. Selisih buku iPOS menutup beda Rp 249.000 yang sudah ada di laporan iPOS sendiri: aktiva lebih besar daripada kewajiban dan modal. Nota baru sesudah saldo ini menambah piutang, hutang, atau persediaan.
+        Angka mengikuti laporan neraca iPOS per 30 November 2026. Piutang di neraca adalah saldo buku, bukan jumlah faktur terbuka. Persediaan di neraca adalah saldo buku, bukan stok kali harga beli. Kas kasir dan Bank BCA juga memuat penjualan kasir serta pembayaran hutang yang di iPOS belum sempat dijurnal. Selisih buku iPOS menutup beda Rp 249.000 yang sudah ada di laporan iPOS sendiri. Nota baru sesudah saldo ini menambah piutang, hutang, atau persediaan.
       </Catatan>
     </div>
   );
@@ -103,11 +106,11 @@ function piutangDagang(angka: AngkaNeraca) {
 }
 
 function persediaanBarang(angka: AngkaNeraca) {
-  return persediaanBuku + (angka.stok - nilaiStokAwal);
+  return persediaanBuku + (angka.stok - nilaiStokAwal) + angka.susulanPersediaan;
 }
 
 function hutangDagang(angka: AngkaNeraca) {
-  return angka.hutang - hutangRinci.reduce((s, akun) => s + akun.saldo, 0);
+  return angka.hutang - hutangRinci.reduce((s, akun) => s + akun.saldo, 0) - angka.susulanHutang;
 }
 
 function selisihBuku(angka: AngkaNeraca) {
@@ -135,7 +138,7 @@ function nilaiNeraca(kode: string, angka: AngkaNeraca) {
   const lain = kewajibanLain.find((akun) => akun.kode === kode);
   if (lain) return lain.saldo;
   const modal = ekuitasBuku.find((akun) => akun.kode === kode);
-  if (modal) return modal.saldo;
+  if (modal) return modal.saldo + (kode === "3-3000" ? angka.susulanLaba : 0);
   if (kode === "3-9000") return selisihBuku(angka);
   return 0;
 }

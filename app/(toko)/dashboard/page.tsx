@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { db, semua } from "@/lib/api";
-import { hutangRinci, piutangBuku, sisaPiutangAwal } from "@/lib/akuntansi";
+import { hutangRinci, muatSusulanBuku, piutangBuku, sisaPiutangAwal } from "@/lib/akuntansi";
 import { formatRp, sisaTagihan, todayIso } from "@/lib/format";
 
 export default function DashboardPage() {
@@ -40,12 +40,13 @@ export default function DashboardPage() {
     });
     semua<{ total: number; dibayar: number; retur_pembelian: { total: number }[] | null }>((dari, sampai) =>
       db().from("pembelian").select("total,dibayar,retur_pembelian(total)").neq("status_bayar", "lunas").order("id").range(dari, sampai)
-    ).then((data) => {
+    ).then(async (data) => {
       const sisa = data.reduce((s, r) => {
         const nilai = sisaTagihan(r.total, r.dibayar, (r.retur_pembelian ?? []).reduce((a, x) => a + Number(x.total), 0));
         return nilai > 0 ? s + nilai : s;
       }, 0);
-      setHutang(sisa - hutangRinci.reduce((s, akun) => s + akun.saldo, 0));
+      const susulan = await muatSusulanBuku();
+      setHutang(sisa - hutangRinci.reduce((s, akun) => s + akun.saldo, 0) - susulan.hutang);
     });
   }, []);
 

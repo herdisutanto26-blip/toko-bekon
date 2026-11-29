@@ -76,12 +76,14 @@ export default function BarangForm({
   mode,
   tanpaKartu,
   notaId,
+  saluran = "backoffice",
   onTersimpan,
   onBatal,
 }: {
   mode: "jual" | "beli";
   tanpaKartu?: boolean;
   notaId?: string;
+  saluran?: "kasir" | "backoffice";
   onTersimpan?: (hasil: { nomor: string; id: string; cetak: boolean; uang?: number }) => void;
   onBatal?: () => void;
 }) {
@@ -94,7 +96,7 @@ export default function BarangForm({
   const [catatan, setCatatan] = useState("");
   const [diskon, setDiskon] = useState("0");
   const [dibayar, setDibayar] = useState("");
-  const [cara, setCara] = useState<CaraBayar>("kasir");
+  const [cara, setCara] = useState<CaraBayar>(saluran === "kasir" ? "kasir" : "tempo");
   const [bayar, setBayar] = useState("");
   const [rekening, setRekening] = useState("");
   const [tempo, setTempo] = useState("");
@@ -285,15 +287,16 @@ export default function BarangForm({
       setError("Isi minimal satu barang");
       return;
     }
-    if (jual && cara === "tempo" && !tempo) {
+    if (jual && saluran !== "kasir" && !tempo) {
       setError("Jatuh tempo wajib diisi");
       return;
     }
-    if (jual && cara === "kasir" && uangBayar + 0.001 < grand) {
+    const caraSimpan: CaraBayar = saluran === "kasir" ? (cara === "transfer" ? "transfer" : "kasir") : "tempo";
+    if (jual && caraSimpan === "kasir" && uangBayar + 0.001 < grand) {
       setError("Uang bayar kurang dari total");
       return;
     }
-    if (jual && cara === "transfer" && !rekening) {
+    if (jual && caraSimpan === "transfer" && !rekening) {
       setError("Pilih rekening tujuan transfer");
       return;
     }
@@ -306,10 +309,10 @@ export default function BarangForm({
         supplier_id: jual ? undefined : pihakId,
         catatan,
         diskon: Number(diskon || 0),
-        dibayar: jual ? (cara === "kasir" ? uangBayar : cara === "transfer" ? grand : 0) : dibayar === "" ? grand : Number(dibayar),
-        cara_bayar: jual ? cara : undefined,
-        akun_kas: jual && cara === "transfer" ? rekening : undefined,
-        jatuh_tempo: jual && cara === "tempo" ? tempo : undefined,
+        dibayar: jual ? (caraSimpan === "kasir" ? uangBayar : caraSimpan === "transfer" ? grand : 0) : dibayar === "" ? grand : Number(dibayar),
+        cara_bayar: jual ? caraSimpan : undefined,
+        akun_kas: jual && caraSimpan === "transfer" ? rekening : undefined,
+        jatuh_tempo: jual && caraSimpan === "tempo" ? tempo : undefined,
         dicatat_oleh: user?.nama ?? "",
         items,
       });
@@ -317,7 +320,18 @@ export default function BarangForm({
       const col = jual ? "nomor_nota" : "nomor_po";
       const { data } = await db().from(table).select(col).eq("id", id).maybeSingle();
       const row = data as Record<string, string> | null;
-      const hasil = notaId ? nomorNota : row?.[col] ?? "tersimpan";
+      let hasil = notaId ? nomorNota : row?.[col] ?? "tersimpan";
+      if (!notaId && jual && saluran === "kasir" && hasil.startsWith("JL-")) {
+        const nomorKasir = `KSR-${hasil.slice(3)}`;
+        const { error: errNomor } = await db().from("penjualan").update({ nomor_nota: nomorKasir }).eq("id", id);
+        if (errNomor) throw new Error(errNomor.message);
+        const { data: jurnal } = await db().from("jurnal").select("id,keterangan").ilike("keterangan", `%: ${hasil}`);
+        for (const barisJurnal of (jurnal ?? []) as { id: string; keterangan: string | null }[]) {
+          if (!barisJurnal.keterangan?.includes(`: ${hasil}`)) continue;
+          await db().from("jurnal").update({ keterangan: barisJurnal.keterangan.replace(`: ${hasil}`, `: ${nomorKasir}`) }).eq("id", barisJurnal.id);
+        }
+        hasil = nomorKasir;
+      }
       setNomor(hasil);
       setBaris([{ key: String(Date.now()), produk_id: "", satuan: "", konversi: "1", qty: "1", harga: "" }]);
       setCatatan("");
@@ -356,22 +370,15 @@ export default function BarangForm({
             onPilih={setPihakId}
           />
         </label>
-        {jual && (
+        {jual && saluran === "kasir" && (
           <div className="text-sm text-gray-600">
             <label>
               Pembayaran
-              <select value={cara} onChange={(e) => setCara(e.target.value as CaraBayar)} className="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2">
-                <option value="kasir">Kasir</option>
+              <select value={cara === "transfer" ? "transfer" : "kasir"} onChange={(e) => setCara(e.target.value as CaraBayar)} className="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2">
+                <option value="kasir">Kas kasir</option>
                 <option value="transfer">Transfer</option>
-                <option value="tempo">Tempo</option>
               </select>
             </label>
-            {cara === "tempo" && (
-              <label className="mt-2 block">
-                Jatuh tempo
-                <input type="date" value={tempo} onChange={(e) => setTempo(e.target.value)} className="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2" />
-              </label>
-            )}
             {cara === "transfer" && (
               <label className="mt-2 block">
                 Rekening
@@ -383,6 +390,16 @@ export default function BarangForm({
                 </select>
               </label>
             )}
+          </div>
+        )}
+        {jual && saluran !== "kasir" && (
+          <div className="text-sm text-gray-600">
+            <p>Pembayaran</p>
+            <p className="mt-1 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-gray-900">Tempo, masuk piutang</p>
+            <label className="mt-2 block">
+              Jatuh tempo
+              <input type="date" value={tempo} onChange={(e) => setTempo(e.target.value)} className="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2" />
+            </label>
           </div>
         )}
       </div>

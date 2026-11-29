@@ -31,9 +31,17 @@ function teksAman(kata: string) {
   return kata.trim().toLowerCase().replace(/[%_,().*\\"]/g, " ").replace(/\s+/g, " ").trim();
 }
 
+const BUKU_JUAL: { id: Buku; label: string }[] = [
+  { id: "kasir", label: "Kasir" },
+  { id: "umum", label: "Back Office" },
+  { id: "bekon", label: "Bekon" },
+];
+
 function dasarPenjualan(buku: Buku, dari: string, sampai: string) {
   let q = db().from("penjualan").select(KOLOM);
-  q = buku === "bekon" ? q.not("bekon_po_id", "is", null) : q.is("bekon_po_id", null);
+  if (buku === "bekon") q = q.not("bekon_po_id", "is", null);
+  else if (buku === "kasir") q = q.is("bekon_po_id", null).or('nomor_nota.like."%/KSR/%",nomor_nota.like.KSR-%');
+  else q = q.is("bekon_po_id", null).not("nomor_nota", "like", "%/KSR/%").not("nomor_nota", "like", "KSR-%");
   if (dari) q = q.gte("tanggal", dari);
   if (sampai) q = q.lte("tanggal", sampai);
   return q.order("tanggal", { ascending: false }).order("id");
@@ -65,7 +73,7 @@ function teksPeriode(dari: string, sampai: string) {
 }
 
 function judulBerkas(buku: Buku, dari: string, sampai: string) {
-  const bukuLabel = buku === "bekon" ? "Bekon" : "Umum";
+  const bukuLabel = buku === "bekon" ? "Bekon" : buku === "kasir" ? "Kasir" : "Back Office";
   const rentang = dari || sampai ? `${dari || "..."} sampai ${sampai || "..."}` : "terbaru";
   return `Rekap Penjualan ${bukuLabel} ${rentang}`;
 }
@@ -143,7 +151,7 @@ export default function PenjualanPage() {
   const router = useRouter();
   const [rows, setRows] = useState<Row[]>([]);
   const [jumlah, setJumlah] = useState(0);
-  const [buku, setBuku] = useState<Buku>("umum");
+  const [buku, setBuku] = useState<Buku>("kasir");
   const [cari, setCari] = useState("");
   const [memuat, setMemuat] = useState(true);
   const [error, setError] = useState("");
@@ -221,7 +229,7 @@ export default function PenjualanPage() {
       <div className="no-print">
       <div className="mb-4 flex items-center justify-between gap-3">
         <h1 className="text-2xl font-bold text-gray-800">Penjualan</h1>
-        {buku === "umum" && (
+        {buku !== "bekon" && (
           <button
             type="button"
             onClick={() => { setPesan(""); setTambah(true); }}
@@ -231,7 +239,11 @@ export default function PenjualanPage() {
           </button>
         )}
       </div>
-      <PilihBuku nilai={buku} onPilih={(nilai) => { setBuku(nilai); setCari(""); setDari(""); setSampai(""); setTambah(false); setUbahId(null); }} />
+      <PilihBuku
+        pilihan={BUKU_JUAL}
+        nilai={buku}
+        onPilih={(nilai) => { setBuku(nilai); setCari(""); setDari(""); setSampai(""); setTambah(false); setUbahId(null); }}
+      />
       {buku === "bekon" && (
         <p className="mb-4 text-sm text-gray-500">
           Nota Bekon dibuat dari pesanan yang sudah dicek di menu Pesanan Penjualan, lalu dikelompokkan per proyek.
@@ -271,24 +283,25 @@ export default function PenjualanPage() {
             />
           ) : (
             <Daftar
-              kosong={kata || dari || sampai ? "Tidak ada nota pada saringan ini" : "Belum ada nota penjualan umum"}
+              kosong={kata || dari || sampai ? "Tidak ada nota pada saringan ini" : buku === "kasir" ? "Belum ada nota kasir" : "Belum ada nota back office"}
               rows={daftar}
               onPilih={(id) => { setPesan(""); setTambah(false); setUbahId(id); }}
             />
           )}
         </>
       )}
-      {tambah && buku === "umum" && (
+      {tambah && buku !== "bekon" && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-3 sm:items-center sm:p-4">
           <div className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
             <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
-              <h2 className="font-semibold text-gray-900">Nota baru</h2>
+              <h2 className="font-semibold text-gray-900">{buku === "kasir" ? "Penjualan kasir" : "Penjualan back office"}</h2>
               <button type="button" onClick={() => setTambah(false)} className="inline-flex h-10 w-10 items-center justify-center text-2xl leading-none text-gray-900" aria-label="Tutup">&times;</button>
             </div>
             <div className="overflow-y-auto px-5 py-5">
               <BarangForm
                 mode="jual"
                 tanpaKartu
+                saluran={buku === "kasir" ? "kasir" : "backoffice"}
                 onBatal={() => setTambah(false)}
                 onTersimpan={(hasil) => {
                   setTambah(false);
@@ -322,6 +335,7 @@ export default function PenjualanPage() {
                 key={ubahId}
                 mode="jual"
                 tanpaKartu
+                saluran={rows.some((row) => row.id === ubahId && (row.nomor_nota.includes("/KSR/") || row.nomor_nota.startsWith("KSR-"))) ? "kasir" : "backoffice"}
                 notaId={ubahId}
                 onBatal={() => setUbahId(null)}
                 onTersimpan={(hasil) => {
@@ -446,7 +460,7 @@ function RekapCetak({
   cari: string;
   terpotong: boolean;
 }) {
-  const judul = buku === "bekon" ? "Rekap Penjualan Bekon" : "Rekap Penjualan Umum";
+  const judul = buku === "bekon" ? "Rekap Penjualan Bekon" : buku === "kasir" ? "Rekap Penjualan Kasir" : "Rekap Penjualan Back Office";
   const total = buku === "bekon"
     ? rows.reduce((s, row) => s + Number(row.grand_total), 0)
     : daftar.reduce((s, row) => s + row.total, 0);

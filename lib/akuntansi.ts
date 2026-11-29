@@ -226,7 +226,7 @@ export function jumlahMutasi(baris: Mutasi[]) {
 }
 
 export function rinciMutasiIpos(keterangan: string | null) {
-  if (!keterangan?.startsWith("Mutasi iPOS|")) return null;
+  if (!keterangan?.startsWith("Mutasi iPOS|") && !keterangan?.startsWith("Belum masuk buku iPOS|")) return null;
   const bagian = keterangan.split("|");
   return { nomor: bagian[1] || "", keterangan: bagian.slice(2).join("|") };
 }
@@ -341,6 +341,9 @@ export type AngkaNeraca = {
   hutang: number;
   stok: number;
   kasMutasi: Record<string, number>;
+  susulanPersediaan: number;
+  susulanLaba: number;
+  susulanHutang: number;
 };
 
 function milikBekon(rel: { bekon_po_id: string | null } | { bekon_po_id: string | null }[] | null) {
@@ -388,10 +391,10 @@ export async function muatRugiLaba(dari: string, sampai: string): Promise<AngkaR
 }
 
 export async function muatBebanJurnal(dari: string, sampai: string) {
-  const rows = await semua<{ tanggal: string; jurnal_baris: { kode: string; debit: number; kredit: number }[] | { kode: string; debit: number; kredit: number } | null }>((from, to) =>
+  const rows = await semua<{ tanggal: string; keterangan: string | null; jurnal_baris: { kode: string; debit: number; kredit: number }[] | { kode: string; debit: number; kredit: number } | null }>((from, to) =>
     db()
       .from("jurnal")
-      .select("tanggal,jurnal_baris(kode,debit,kredit)")
+      .select("tanggal,keterangan,jurnal_baris(kode,debit,kredit)")
       .gte("tanggal", dari)
       .lte("tanggal", sampai)
       .or('keterangan.is.null,keterangan.not.like."Mutasi iPOS*"')
@@ -403,7 +406,7 @@ export async function muatBebanJurnal(dari: string, sampai: string) {
     const daftar = Array.isArray(row.jurnal_baris) ? row.jurnal_baris : row.jurnal_baris ? [row.jurnal_baris] : [];
     for (const baris of daftar) {
       if (baris.kode === "4-1020" || baris.kode === "4-1030" || baris.kode === "5-1000" || baris.kode === "5-1010") continue;
-      const kode = baris.kode;
+      const kode = (row.keterangan ?? "").startsWith("Belum masuk buku iPOS") && baris.kode.startsWith("i:") ? baris.kode.slice(2) : baris.kode;
       if (kode.startsWith("4-") || kode.startsWith("7-")) {
         peta[kode] = (peta[kode] ?? 0) + Number(baris.kredit) - Number(baris.debit);
       } else if (kode.startsWith("5-") || kode.startsWith("6-") || kode.startsWith("8-")) {
@@ -421,8 +424,38 @@ export async function nilaiPersediaan() {
   return stok.reduce((s, row) => s + Number(row.stok) * Number(row.harga_beli), 0);
 }
 
+export async function muatSusulanBuku() {
+  const rows = await semua<{ keterangan: string | null; jurnal_baris: { kode: string; debit: number; kredit: number }[] | { kode: string; debit: number; kredit: number } | null }>((from, to) =>
+    db()
+      .from("jurnal")
+      .select("keterangan,jurnal_baris(kode,debit,kredit)")
+      .like("keterangan", "Belum masuk buku iPOS%")
+      .order("id")
+      .range(from, to)
+  );
+  let persediaan = 0;
+  let laba = 0;
+  let hutang = 0;
+  const kas: Record<string, number> = {};
+  for (const row of rows) {
+    if (!(row.keterangan ?? "").startsWith("Belum masuk buku iPOS")) continue;
+    const daftar = Array.isArray(row.jurnal_baris) ? row.jurnal_baris : row.jurnal_baris ? [row.jurnal_baris] : [];
+    for (const baris of daftar) {
+      const kode = baris.kode.startsWith("i:") ? baris.kode.slice(2) : baris.kode;
+      const debit = Number(baris.debit) || 0;
+      const kredit = Number(baris.kredit) || 0;
+      if (kode === "1-1320") persediaan += debit - kredit;
+      else if (kode === "2-2100") hutang += debit - kredit;
+      else if (kode.startsWith("1-11")) kas[kode] = (kas[kode] ?? 0) + debit - kredit;
+      else if (kode.startsWith("4-") || kode.startsWith("7-")) laba += kredit - debit;
+      else if (kode.startsWith("5-") || kode.startsWith("6-") || kode.startsWith("8-")) laba -= debit - kredit;
+    }
+  }
+  return { persediaan, laba, hutang, kas };
+}
+
 export async function muatNeraca(): Promise<AngkaNeraca> {
-  const [piutang, hutang, stok, jurnalKas] = await Promise.all([
+  const [piutang, hutang, stok, jurnalKas, susulan] = await Promise.all([
     semua<{ grand_total: number; dibayar: number; bekon_po_id: string | null; retur_penjualan: { total: number }[] | null }>((from, to) =>
       db().from("penjualan").select("grand_total,dibayar,bekon_po_id,retur_penjualan(total)").neq("status_bayar", "lunas").order("id").range(from, to)
     ),
@@ -435,6 +468,7 @@ export async function muatNeraca(): Promise<AngkaNeraca> {
     kodeJurnalKas().then((kode) => semua<{ kode: string; debit: number; kredit: number }>((from, to) =>
       db().from("jurnal_baris").select("kode,debit,kredit").in("kode", kode).order("id").range(from, to)
     )),
+    muatSusulanBuku(),
   ]);
   const sisa = (r: { grand_total: number; dibayar: number; retur_penjualan: { total: number }[] | null }) =>
     sisaTagihan(r.grand_total, r.dibayar, jumlah((r.retur_penjualan ?? []).map((x) => x.total)));
@@ -442,12 +476,18 @@ export async function muatNeraca(): Promise<AngkaNeraca> {
   for (const baris of jurnalKas) {
     kasMutasi[baris.kode] = (kasMutasi[baris.kode] ?? 0) + Number(baris.debit) - Number(baris.kredit);
   }
+  for (const [kode, nilai] of Object.entries(susulan.kas)) {
+    kasMutasi[kode] = (kasMutasi[kode] ?? 0) + nilai;
+  }
   return {
     piutangUmum: jumlah(piutang.filter((r) => !r.bekon_po_id).map(sisa)),
     piutangBekon: jumlah(piutang.filter((r) => r.bekon_po_id).map(sisa)),
     hutang: jumlah(hutang.map((r) => sisaTagihan(r.total, r.dibayar, jumlah((r.retur_pembelian ?? []).map((x) => x.total))))),
     stok: jumlah(stok.map((r) => Number(r.stok) * Number(r.harga_beli))),
     kasMutasi,
+    susulanPersediaan: susulan.persediaan,
+    susulanLaba: susulan.laba,
+    susulanHutang: susulan.hutang,
   };
 }
 

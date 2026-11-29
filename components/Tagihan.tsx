@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { PilihBuku, type Buku } from "@/components/PilihBuku";
 import { db, rpc, semua } from "@/lib/api";
-import { hutangRinci, piutangBuku, sisaPiutangAwal } from "@/lib/akuntansi";
+import { hutangRinci, muatSusulanBuku, piutangBuku, sisaPiutangAwal } from "@/lib/akuntansi";
 import InputUang from "@/components/InputUang";
 import { formatRp, labelProyek, sisaTagihan, todayIso } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
@@ -48,6 +48,7 @@ export default function Tagihan({ mode }: { mode: "piutang" | "hutang" }) {
   const [info, setInfo] = useState("");
   const [memuat, setMemuat] = useState(true);
   const [menyimpan, setMenyimpan] = useState(false);
+  const [susulanHutang, setSusulanHutang] = useState(0);
   const bolehBayar = user?.peran === "admin" || user?.peran === "akunting";
 
   function muat() {
@@ -58,6 +59,9 @@ export default function Tagihan({ mode }: { mode: "piutang" | "hutang" }) {
     const retur = piutang ? "retur_penjualan(total)" : "retur_pembelian(total)";
     const uang = piutang ? "grand_total" : "total";
     setMemuat(true);
+    if (!piutang) {
+      muatSusulanBuku().then((buku) => setSusulanHutang(buku.hutang)).catch(() => setSusulanHutang(0));
+    }
     semua<Record<string, unknown>>((dari, sampai) =>
       db()
         .from(table)
@@ -125,7 +129,7 @@ export default function Tagihan({ mode }: { mode: "piutang" | "hutang" }) {
   const daftarPenuh = !kata;
   const totalBuku = piutang
     ? (buku === "umum" && daftarPenuh ? piutangBuku + (totalSisa - sisaPiutangAwal) : totalSisa)
-    : (daftarPenuh ? totalSisa - hutangRinci.reduce((s, akun) => s + akun.saldo, 0) : totalSisa);
+    : (daftarPenuh ? totalSisa - hutangRinci.reduce((s, akun) => s + akun.saldo, 0) - susulanHutang : totalSisa);
   const judulSisa = piutang
     ? (buku === "bekon" ? "piutang Bekon" : "piutang umum")
     : (daftarPenuh ? "hutang dagang" : "hutang");
@@ -232,6 +236,7 @@ export default function Tagihan({ mode }: { mode: "piutang" | "hutang" }) {
             {!piutang && daftarPenuh && (
               <p className="mt-1 text-xs text-gray-500">
                 {hutangRinci.map((akun) => `${akun.nama} ${formatRp(akun.saldo)}`).join(" · ")}
+                {susulanHutang > 0 ? ` · Pembayaran Bank BCA yang fakturnya sudah lunas ${formatRp(susulanHutang)}` : ""}
               </p>
             )}
           </div>

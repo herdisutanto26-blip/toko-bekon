@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { db, rpc, semua } from "@/lib/api";
-import { nilaiStokAwal, persediaanBuku } from "@/lib/akuntansi";
+import { muatSusulanBuku, nilaiStokAwal, persediaanBuku } from "@/lib/akuntansi";
 import { useAuth } from "@/lib/auth";
 import { formatRp, pesanError, todayIso } from "@/lib/format";
 
@@ -56,6 +56,7 @@ function barisKosong(): BarisForm {
 export default function PersediaanPage() {
   const { user } = useAuth();
   const [barang, setBarang] = useState<Barang[]>([]);
+  const [susulan, setSusulan] = useState(0);
   const [nota, setNota] = useState<Nota[]>([]);
   const [cari, setCari] = useState("");
   const [memuat, setMemuat] = useState(true);
@@ -87,6 +88,8 @@ export default function PersediaanPage() {
         .range(dari, sampai)
     );
     setBarang(produk);
+    const buku = await muatSusulanBuku();
+    setSusulan(buku.persediaan);
     const riwayat = await db()
       .from("penyesuaian_stok")
       .select("id,nomor,tanggal,jenis,keterangan,dicatat_oleh,penyesuaian_stok_item(produk_id,qty,nilai,produk(nama,kode_sku))")
@@ -122,7 +125,7 @@ export default function PersediaanPage() {
   }, [barang, cari]);
 
   const nilaiStok = barang.reduce((s, item) => s + Number(item.stok) * Number(item.harga_beli), 0);
-  const nilai = persediaanBuku + (nilaiStok - nilaiStokAwal);
+  const nilai = persediaanBuku + (nilaiStok - nilaiStokAwal) + susulan;
 
   function bukaBarang(item: Barang) {
     setPilihan(item);
