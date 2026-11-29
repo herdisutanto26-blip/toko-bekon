@@ -1,16 +1,67 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import InputUang from "@/components/InputUang";
+import { db, rpc } from "@/lib/api";
 import { muatJurnalTampil, type EntriJurnal } from "@/lib/akuntansi";
+import { useAuth } from "@/lib/auth";
 import { monthStartIso, todayIso } from "@/lib/format";
+import { bandingKode, type AkunPerkiraan } from "@/lib/perkiraan";
 import { Catatan, Rentang, Status, Uang } from "../ui";
 
+type ArahKas = "masuk" | "keluar" | "transfer";
+
+function akarKode(daftar: AkunPerkiraan[], akun: AkunPerkiraan) {
+  let sekarang: AkunPerkiraan | undefined = akun;
+  const lihat = new Set<string>();
+  while (sekarang?.induk_id && !lihat.has(sekarang.id)) {
+    lihat.add(sekarang.id);
+    const induk = daftar.find((item) => item.id === sekarang?.induk_id);
+    if (!induk) break;
+    sekarang = induk;
+  }
+  return (sekarang?.kode ?? akun.kode).split("-")[0];
+}
+
+function akunKas(daftar: AkunPerkiraan[]) {
+  return daftar
+    .filter((akun) => akun.aktif && akun.jenis === "akun" && akun.kode.startsWith("1-11"))
+    .sort((a, b) => bandingKode(a.kode, b.kode));
+}
+
+function akunLawan(daftar: AkunPerkiraan[], akar: string[]) {
+  const tolak = new Set(["4-1020", "4-1030", "5-1000", "5-1010"]);
+  return daftar
+    .filter((akun) => akun.aktif && akun.jenis === "akun" && !tolak.has(akun.kode) && akar.includes(akarKode(daftar, akun)))
+    .sort((a, b) => bandingKode(a.kode, b.kode));
+}
+
 export default function JurnalPage() {
+  const { user } = useAuth();
   const [dari, setDari] = useState(monthStartIso());
   const [sampai, setSampai] = useState(todayIso());
   const [entri, setEntri] = useState<EntriJurnal[]>([]);
   const [memuat, setMemuat] = useState(true);
   const [error, setError] = useState("");
+  const [segar, setSegar] = useState(0);
+  const [perkiraan, setPerkiraan] = useState<AkunPerkiraan[]>([]);
+  const [arah, setArah] = useState<ArahKas>("masuk");
+  const [tanggal, setTanggal] = useState(todayIso());
+  const [kodeKas, setKodeKas] = useState("");
+  const [kodeLawan, setKodeLawan] = useState("");
+  const [keterangan, setKeterangan] = useState("");
+  const [jumlah, setJumlah] = useState("");
+  const [menyimpan, setMenyimpan] = useState(false);
+  const [pesan, setPesan] = useState("");
+  const [galat, setGalat] = useState("");
+
+  useEffect(() => {
+    void Promise.resolve(
+      db().from("akun_perkiraan").select("id,kode,nama,jenis,induk_id,aktif").eq("aktif", true),
+    )
+      .then(({ data }) => setPerkiraan((data ?? []) as AkunPerkiraan[]))
+      .catch(() => setPerkiraan([]));
+  }, []);
 
   useEffect(() => {
     let batal = false;
@@ -32,14 +83,124 @@ export default function JurnalPage() {
     return () => {
       batal = true;
     };
-  }, [dari, sampai]);
+  }, [dari, sampai, segar]);
+
+  const kas = akunKas(perkiraan);
+  const lawan = arah === "transfer" ? kas : akunLawan(perkiraan, arah === "masuk" ? ["4"] : ["5", "6"]);
+  const judulKas = arah === "transfer" ? "Dari kas" : "Kas / bank";
+  const judulLawan = arah === "transfer" ? "Ke kas" : arah === "masuk" ? "Pendapatan" : "Biaya";
+
+  async function simpan() {
+    setGalat("");
+    setPesan("");
+    if (user?.latihan) {
+      setGalat("Mode latihan tidak menyimpan jurnal.");
+      return;
+    }
+    if (!kodeKas || !kodeLawan) {
+      setGalat("Pilih akun kas dan lawan akun.");
+      return;
+    }
+    if (kodeKas === kodeLawan) {
+      setGalat("Akun asal dan tujuan harus berbeda.");
+      return;
+    }
+    if (!(Number(jumlah) > 0) || !keterangan.trim()) {
+      setGalat("Keterangan dan jumlah wajib diisi.");
+      return;
+    }
+    setMenyimpan(true);
+    try {
+      const nomor = await rpc("catat_jurnal_kas", {
+        arah,
+        tanggal,
+        kode_kas: kodeKas,
+        kode_lawan: kodeLawan,
+        keterangan: keterangan.trim(),
+        jumlah: Number(jumlah),
+        dicatat_oleh: user?.nama ?? "",
+      });
+      setKeterangan("");
+      setJumlah("");
+      setPesan(`Jurnal ${nomor} tercatat.`);
+      if (tanggal < dari) setDari(tanggal);
+      if (tanggal > sampai) setSampai(tanggal);
+      setSegar((n) => n + 1);
+    } catch (err: unknown) {
+      setGalat(err instanceof Error ? err.message : "Gagal mencatat jurnal kas");
+    } finally {
+      setMenyimpan(false);
+    }
+  }
 
   return (
     <div>
       <h1 className="mb-2 text-2xl font-bold text-gray-800">Jurnal</h1>
       <p className="mb-6 max-w-3xl text-sm text-gray-500">
-        Jurnal iPOS sampai 16 November 2026, satu kartu untuk tiap nomor transaksi. Jurnal kas sesudah tanggal itu tetap muncul di sini.
+        Jurnal iPOS sampai 16 November 2026, satu kartu untuk tiap nomor transaksi. Kas masuk, kas keluar, dan transfer antar kas dicatat di sini.
       </p>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void simpan();
+        }}
+        className="mb-6 max-w-3xl rounded-xl border border-gray-200 bg-white p-4"
+      >
+        <div className="mb-3 flex flex-wrap gap-2">
+          {([
+            ["masuk", "Kas masuk"],
+            ["keluar", "Kas keluar"],
+            ["transfer", "Transfer"],
+          ] as const).map(([nilai, label]) => (
+            <button
+              key={nilai}
+              type="button"
+              onClick={() => {
+                setArah(nilai);
+                setKodeLawan("");
+              }}
+              className={`rounded-lg px-3 py-2 text-sm font-medium ${arah === nilai ? "bg-orange-600 text-white" : "border border-gray-300 bg-white text-gray-800"}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="text-sm text-gray-600">
+            Tanggal
+            <input type="date" value={tanggal} onChange={(e) => setTanggal(e.target.value)} className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2" />
+          </label>
+          <label className="text-sm text-gray-600">
+            Jumlah
+            <InputUang value={jumlah} onChange={setJumlah} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2" />
+          </label>
+          <label className="text-sm text-gray-600">
+            {judulKas}
+            <select value={kodeKas} onChange={(e) => setKodeKas(e.target.value)} className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2">
+              <option value="">Pilih akun</option>
+              {kas.map((akun) => <option key={akun.id} value={akun.kode}>{akun.kode} {akun.nama}</option>)}
+            </select>
+          </label>
+          <label className="text-sm text-gray-600">
+            {judulLawan}
+            <select value={kodeLawan} onChange={(e) => setKodeLawan(e.target.value)} className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2">
+              <option value="">Pilih akun</option>
+              {lawan.filter((akun) => akun.kode !== kodeKas).map((akun) => (
+                <option key={akun.id} value={akun.kode}>{akun.kode} {akun.nama}</option>
+              ))}
+            </select>
+          </label>
+          <label className="text-sm text-gray-600 sm:col-span-2">
+            Keterangan
+            <input value={keterangan} onChange={(e) => setKeterangan(e.target.value)} className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2" />
+          </label>
+        </div>
+        <button type="submit" disabled={menyimpan} className="mt-3 rounded-lg bg-orange-600 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-700 disabled:opacity-50">
+          Simpan jurnal
+        </button>
+        {pesan && <p className="mt-3 text-sm text-green-700">{pesan}</p>}
+        {galat && <p className="mt-3 text-sm text-red-600">{galat}</p>}
+      </form>
       <Rentang dari={dari} sampai={sampai} onDari={setDari} onSampai={setSampai} />
       <Status memuat={memuat} error={error} />
       {!memuat && !error && entri.length === 0 && (

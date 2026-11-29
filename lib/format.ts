@@ -49,7 +49,7 @@ export function pesanError(message: string) {
   if (/PGRST106|Invalid schema|schema must be/i.test(message)) {
     return "Skema toko belum dibuka di Supabase. Jalankan file supabase/toko.sql, lalu tambahkan toko di Exposed schemas.";
   }
-  if (/buka_kas_kasir|simpan_kas_harian|catat_biaya_kas|catat_beli_kas|catat_mutasi_kas|hapus_mutasi_kas|hapus_biaya_kas|kas_harian|kas_keluar/i.test(message) && /does not exist|schema cache|42883|42P01|PGRST202|PGRST204|PGRST205/i.test(message)) {
+  if (/buka_kas_kasir|simpan_kas_harian|catat_biaya_kas|catat_beli_kas|catat_mutasi_kas|catat_jurnal_kas|hapus_mutasi_kas|hapus_biaya_kas|kas_harian|kas_keluar/i.test(message) && /does not exist|schema cache|42883|42P01|PGRST202|PGRST204|PGRST205/i.test(message)) {
     return "Kas kasir belum dipasang. Jalankan file supabase/kas-kasir.sql di SQL Editor proyek bekon-pro.";
   }
   if (/simpan_pesanan_pembelian|jadi_pembelian_dari_po|batal_pesanan_pembelian|pesanan_pembelian/i.test(message) && /does not exist|schema cache|42883|42P01|PGRST202|PGRST204|PGRST205/i.test(message)) {

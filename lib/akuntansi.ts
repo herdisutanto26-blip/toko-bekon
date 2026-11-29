@@ -274,6 +274,41 @@ export async function muatMutasiAkun(kode: string) {
       .order("id", { ascending: true })
       .range(from, to)
   );
+  return susunMutasi(rows);
+}
+
+type MentahBuku = MentahMutasi & { kode: string; nama: string };
+
+export type BarisBuku = Mutasi & { kode: string; nama: string };
+
+export async function muatBukuLengkap(): Promise<BarisBuku[]> {
+  const rows = await semua<MentahBuku>((from, to) =>
+    db()
+      .from("jurnal_baris")
+      .select("kode,nama,debit,kredit,jurnal!inner(nomor,tanggal,keterangan)")
+      .order("id", { ascending: true })
+      .range(from, to)
+  );
+  const hasil: BarisBuku[] = [];
+  for (const row of rows) {
+    const jurnal = Array.isArray(row.jurnal) ? row.jurnal[0] : row.jurnal;
+    if (!jurnal || (jurnal.keterangan ?? "").startsWith("Laba rugi iPOS")) continue;
+    const rinci = rinciMutasiIpos(jurnal.keterangan);
+    hasil.push({
+      kode: row.kode.startsWith("i:") ? row.kode.slice(2) : row.kode,
+      nama: row.nama,
+      tanggal: jurnal.tanggal,
+      nomor: rinci?.nomor || jurnal.nomor,
+      keterangan: rinci ? rinci.keterangan : jurnal.keterangan,
+      debit: Number(row.debit) || 0,
+      kredit: Number(row.kredit) || 0,
+    });
+  }
+  hasil.sort((a, b) => a.kode.localeCompare(b.kode) || a.tanggal.localeCompare(b.tanggal) || a.nomor.localeCompare(b.nomor));
+  return hasil;
+}
+
+function susunMutasi(rows: MentahMutasi[]) {
   const hasil = rows.flatMap((row) => {
     const jurnal = Array.isArray(row.jurnal) ? row.jurnal[0] : row.jurnal;
     if (!jurnal || (jurnal.keterangan ?? "").startsWith("Laba rugi iPOS")) return [];

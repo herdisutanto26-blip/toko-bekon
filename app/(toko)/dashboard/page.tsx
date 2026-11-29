@@ -2,11 +2,13 @@
 
 import { useEffect, useState } from "react";
 import { db, semua } from "@/lib/api";
+import { hutangRinci, piutangBuku, sisaPiutangAwal } from "@/lib/akuntansi";
 import { formatRp, sisaTagihan, todayIso } from "@/lib/format";
 
 export default function DashboardPage() {
   const [jualHari, setJualHari] = useState(0);
   const [menipis, setMenipis] = useState<{ nama: string; stok: number }[]>([]);
+  const [jumlahMenipis, setJumlahMenipis] = useState(0);
   const [piutangUmum, setPiutangUmum] = useState(0);
   const [piutangBekon, setPiutangBekon] = useState(0);
   const [hutang, setHutang] = useState(0);
@@ -17,39 +19,42 @@ export default function DashboardPage() {
     db().from("penjualan").select("grand_total").eq("tanggal", hari).then(({ data }) => {
       setJualHari((data ?? []).reduce((s, r) => s + Number(r.grand_total), 0));
     });
-    db().from("penjualan").select("nomor_nota,grand_total").order("created_at", { ascending: false }).limit(5).then(({ data }) => {
+    db().from("penjualan").select("nomor_nota,grand_total").order("tanggal", { ascending: false }).order("nomor_nota", { ascending: false }).limit(5).then(({ data }) => {
       setTerakhir((data ?? []) as { nomor_nota: string; grand_total: number }[]);
     });
     semua<{ nama: string; stok: number; stok_minimum: number }>((dari, sampai) =>
       db().from("produk").select("nama,stok,stok_minimum").eq("aktif", true).order("nama").range(dari, sampai)
     ).then((data) => {
-      setMenipis(
-        data
-          .filter((p) => Number(p.stok) <= Number(p.stok_minimum))
-          .slice(0, 8)
-          .map((p) => ({ nama: p.nama, stok: Number(p.stok) }))
-      );
+      const kurang = data.filter((p) => Number(p.stok) <= Number(p.stok_minimum));
+      setJumlahMenipis(kurang.length);
+      setMenipis(kurang.slice(0, 8).map((p) => ({ nama: p.nama, stok: Number(p.stok) })));
     });
     semua<{ grand_total: number; dibayar: number; bekon_po_id: string | null; retur_penjualan: { total: number }[] | null }>((dari, sampai) =>
       db().from("penjualan").select("grand_total,dibayar,bekon_po_id,retur_penjualan(total)").neq("status_bayar", "lunas").order("id").range(dari, sampai)
     ).then((baris) => {
       const sisa = (r: (typeof baris)[number]) => sisaTagihan(r.grand_total, r.dibayar, (r.retur_penjualan ?? []).reduce((a, x) => a + Number(x.total), 0));
-      setPiutangUmum(baris.filter((r) => !r.bekon_po_id).reduce((s, r) => s + sisa(r), 0));
-      setPiutangBekon(baris.filter((r) => r.bekon_po_id).reduce((s, r) => s + sisa(r), 0));
+      const umum = baris.filter((r) => !r.bekon_po_id && sisa(r) > 0).reduce((s, r) => s + sisa(r), 0);
+      const bekon = baris.filter((r) => r.bekon_po_id && sisa(r) > 0).reduce((s, r) => s + sisa(r), 0);
+      setPiutangUmum(piutangBuku + (umum - sisaPiutangAwal));
+      setPiutangBekon(bekon);
     });
     semua<{ total: number; dibayar: number; retur_pembelian: { total: number }[] | null }>((dari, sampai) =>
       db().from("pembelian").select("total,dibayar,retur_pembelian(total)").neq("status_bayar", "lunas").order("id").range(dari, sampai)
     ).then((data) => {
-      setHutang(data.reduce((s, r) => s + sisaTagihan(r.total, r.dibayar, (r.retur_pembelian ?? []).reduce((a, x) => a + Number(x.total), 0)), 0));
+      const sisa = data.reduce((s, r) => {
+        const nilai = sisaTagihan(r.total, r.dibayar, (r.retur_pembelian ?? []).reduce((a, x) => a + Number(x.total), 0));
+        return nilai > 0 ? s + nilai : s;
+      }, 0);
+      setHutang(sisa - hutangRinci.reduce((s, akun) => s + akun.saldo, 0));
     });
   }, []);
 
   const kartu = [
     ["Penjualan hari ini", formatRp(jualHari), "text-green-600"],
-    ["Stok menipis", `${menipis.length} produk`, "text-red-600"],
+    ["Stok menipis", `${jumlahMenipis} produk`, "text-red-600"],
     ["Piutang umum", formatRp(piutangUmum), "text-yellow-600"],
     ["Piutang Bekon", formatRp(piutangBekon), "text-merek-biru-tua"],
-    ["Hutang belum lunas", formatRp(hutang), "text-orange-600"],
+    ["Hutang dagang", formatRp(hutang), "text-orange-600"],
   ] as const;
 
   return (
@@ -84,14 +89,19 @@ export default function DashboardPage() {
           {menipis.length === 0 ? (
             <p className="text-sm text-gray-400">Belum ada data</p>
           ) : (
-            <ul className="text-sm space-y-2">
-              {menipis.map((p) => (
-                <li key={p.nama} className="flex justify-between">
-                  <span>{p.nama}</span>
-                  <span>{p.stok}</span>
-                </li>
-              ))}
-            </ul>
+            <>
+              <ul className="text-sm space-y-2">
+                {menipis.map((p) => (
+                  <li key={p.nama} className="flex justify-between">
+                    <span>{p.nama}</span>
+                    <span>{p.stok}</span>
+                  </li>
+                ))}
+              </ul>
+              {jumlahMenipis > menipis.length && (
+                <p className="mt-3 text-xs text-gray-500">Menampilkan {menipis.length} dari {jumlahMenipis} produk.</p>
+              )}
+            </>
           )}
         </div>
       </div>

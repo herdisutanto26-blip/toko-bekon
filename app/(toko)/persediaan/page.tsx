@@ -68,6 +68,11 @@ export default function PersediaanPage() {
   const [keterangan, setKeterangan] = useState("");
   const [baris, setBaris] = useState<BarisForm[]>([barisKosong()]);
   const [menyimpan, setMenyimpan] = useState(false);
+  const [pilihan, setPilihan] = useState<Barang | null>(null);
+  const [arah, setArah] = useState<Jenis>("masuk");
+  const [qtyPopup, setQtyPopup] = useState("");
+  const [tanggalPopup, setTanggalPopup] = useState(todayIso());
+  const [ketPopup, setKetPopup] = useState("");
   const formRef = useRef<HTMLFormElement>(null);
 
   async function muat() {
@@ -118,6 +123,50 @@ export default function PersediaanPage() {
 
   const nilaiStok = barang.reduce((s, item) => s + Number(item.stok) * Number(item.harga_beli), 0);
   const nilai = persediaanBuku + (nilaiStok - nilaiStokAwal);
+
+  function bukaBarang(item: Barang) {
+    setPilihan(item);
+    setArah("masuk");
+    setQtyPopup("");
+    setTanggalPopup(todayIso());
+    setKetPopup("");
+    setError("");
+    setInfo("");
+  }
+
+  async function simpanPopup() {
+    if (!pilihan) return;
+    const qty = Number(qtyPopup);
+    if (!Number.isFinite(qty) || qty <= 0) {
+      setError("Jumlah harus lebih dari nol");
+      return;
+    }
+    setMenyimpan(true);
+    setError("");
+    try {
+      const nomor = await rpc("catat_penyesuaian_stok", {
+        jenis: arah,
+        tanggal: tanggalPopup,
+        keterangan: ketPopup.trim(),
+        dicatat_oleh: user?.nama ?? "",
+        baris: [{ produk_id: pilihan.id, qty }],
+      });
+      const nama = pilihan.nama;
+      setPilihan(null);
+      setInfo(`${nomor} tersimpan untuk ${nama}. Stok barang itu sudah mengikuti penyesuaian.`);
+      await muat();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Gagal menyimpan penyesuaian");
+    } finally {
+      setMenyimpan(false);
+    }
+  }
+
+  const qtyAngka = Number(qtyPopup);
+  const stokSekarang = pilihan ? Number(pilihan.stok) : 0;
+  const stokSesudah = pilihan && Number.isFinite(qtyAngka)
+    ? stokSekarang + (arah === "masuk" ? qtyAngka : -qtyAngka)
+    : stokSekarang;
 
   function buka(mode: Jenis) {
     setJenis(mode);
@@ -212,7 +261,7 @@ export default function PersediaanPage() {
         <div>
           <h1 className="text-2xl font-bold text-gray-800">Persediaan</h1>
           <p className="mt-1 max-w-2xl text-sm text-gray-600">
-            Stok gudang dan penyesuaian cek fisik. Item masuk menambah stok, item keluar mengurangi stok. Nilai persediaan di halaman ini sama dengan baris Persediaan di Neraca.
+            Stok gudang dan penyesuaian cek fisik. Klik nama barang untuk menyesuaikan stok barang itu. Item masuk menambah stok, item keluar mengurangi stok. Nilai persediaan di halaman ini sama dengan baris Persediaan di Neraca.
           </p>
         </div>
         <div className="flex gap-2">
@@ -348,7 +397,11 @@ export default function PersediaanPage() {
               {tampil.slice(0, 200).map((item) => (
                 <tr key={item.id} className="border-t border-gray-100">
                   <td className="px-4 py-3 text-gray-700">{item.kode_sku ?? "-"}</td>
-                  <td className="px-4 py-3 font-medium text-gray-900">{item.nama}</td>
+                  <td className="px-4 py-3 font-medium text-gray-900">
+                    <button type="button" onClick={() => bukaBarang(item)} className="text-left text-merek-biru-tua hover:underline">
+                      {item.nama}
+                    </button>
+                  </td>
                   <td className="px-4 py-3 text-gray-700">{namaSatuan(item.satuan) || "-"}</td>
                   <td className="px-4 py-3 text-right tabular-nums">{Number(item.stok)}</td>
                   <td className="px-4 py-3 text-right">{formatRp(Number(item.harga_beli))}</td>
@@ -394,6 +447,77 @@ export default function PersediaanPage() {
               </section>
             );
           })}
+        </div>
+      )}
+      {pilihan && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4" onClick={() => setPilihan(null)}>
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              void simpanPopup();
+            }}
+            className="w-full max-w-md rounded-xl bg-white p-5 shadow-lg"
+          >
+            <p className="text-lg font-semibold text-gray-900">{pilihan.nama}</p>
+            <p className="mt-1 text-sm text-gray-500">
+              {pilihan.kode_sku || "Tanpa SKU"} · stok {stokSekarang} {namaSatuan(pilihan.satuan)} · {formatRp(Number(pilihan.harga_beli))}
+            </p>
+            <div className="mt-4 flex gap-2">
+              <button
+                type="button"
+                onClick={() => setArah("masuk")}
+                className={`rounded-lg px-3 py-2 text-sm font-medium ${arah === "masuk" ? "bg-orange-600 text-white" : "border border-gray-300 text-gray-800"}`}
+              >
+                Item masuk
+              </button>
+              <button
+                type="button"
+                onClick={() => setArah("keluar")}
+                className={`rounded-lg px-3 py-2 text-sm font-medium ${arah === "keluar" ? "bg-orange-600 text-white" : "border border-gray-300 text-gray-800"}`}
+              >
+                Item keluar
+              </button>
+            </div>
+            <label className="mt-4 block text-sm text-gray-700">
+              Jumlah
+              <input
+                type="number"
+                min="0"
+                step="any"
+                value={qtyPopup}
+                onChange={(e) => setQtyPopup(e.target.value)}
+                autoFocus
+                className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2"
+              />
+            </label>
+            <div className="mt-3 rounded-lg bg-gray-50 px-3 py-2 text-sm text-gray-800">
+              <p>Stok sekarang {stokSekarang}</p>
+              <p className={stokSesudah < 0 ? "font-semibold text-red-600" : "font-semibold"}>
+                Stok sesudah {arah === "masuk" ? "masuk" : "keluar"} {Number.isFinite(qtyAngka) ? stokSesudah : stokSekarang}
+              </p>
+              <p>Nilai perubahan {formatRp((Number.isFinite(qtyAngka) ? qtyAngka : 0) * Number(pilihan.harga_beli))}</p>
+            </div>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <label className="text-sm text-gray-700">
+                Tanggal
+                <input type="date" value={tanggalPopup} onChange={(e) => setTanggalPopup(e.target.value)} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2" />
+              </label>
+              <label className="text-sm text-gray-700">
+                Keterangan
+                <input value={ketPopup} onChange={(e) => setKetPopup(e.target.value)} placeholder="Cek fisik" className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2" />
+              </label>
+            </div>
+            {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
+            <div className="mt-4 flex gap-2">
+              <button disabled={menyimpan} className="rounded-lg bg-orange-600 px-4 py-2 text-sm font-medium text-white hover:bg-orange-700 disabled:opacity-50">
+                {menyimpan ? "Menyimpan..." : "Simpan"}
+              </button>
+              <button type="button" onClick={() => setPilihan(null)} className="rounded-lg border border-gray-300 px-4 py-2 text-sm text-gray-800">
+                Batal
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

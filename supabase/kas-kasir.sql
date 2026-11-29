@@ -615,6 +615,119 @@ begin
 end;
 $$;
 
+create or replace function toko.catat_jurnal_kas(payload jsonb)
+returns text
+language plpgsql
+security definer
+set search_path = toko, public
+as $$
+declare
+  v_arah text := payload->>'arah';
+  v_tgl date := coalesce((payload->>'tanggal')::date, current_date);
+  v_ket text := nullif(trim(payload->>'keterangan'), '');
+  v_jumlah numeric := round(coalesce((payload->>'jumlah')::numeric, 0), 2);
+  v_kas text := nullif(trim(payload->>'kode_kas'), '');
+  v_lawan text := nullif(trim(payload->>'kode_lawan'), '');
+  v_oleh text := coalesce(payload->>'dicatat_oleh', '');
+  v_nama_kas text;
+  v_nama_lawan text;
+  v_jenis text;
+  v_aktif boolean;
+  v_induk uuid;
+  v_akar_kas text;
+  v_akar_lawan text;
+  v_judul text;
+  v_id uuid := gen_random_uuid();
+  v_nomor text;
+begin
+  if v_arah not in ('masuk', 'keluar', 'transfer') then
+    raise exception 'Jenis kas tidak valid';
+  end if;
+  if v_ket is null then
+    raise exception 'Keterangan wajib diisi';
+  end if;
+  if v_jumlah <= 0 then
+    raise exception 'Jumlah harus lebih dari nol';
+  end if;
+  if v_kas is null or v_lawan is null or v_kas = v_lawan then
+    raise exception 'Pilih dua akun yang berbeda';
+  end if;
+
+  select nama, jenis, aktif, induk_id into v_nama_kas, v_jenis, v_aktif, v_induk
+  from toko.akun_perkiraan where kode = v_kas;
+  if not found or v_jenis <> 'akun' or not coalesce(v_aktif, false) or v_kas not like '1-11%' then
+    raise exception 'Akun kas tidak bisa dipakai';
+  end if;
+  v_akar_kas := v_kas;
+  while v_induk is not null loop
+    select kode, induk_id into v_akar_kas, v_induk from toko.akun_perkiraan where id = v_induk;
+  end loop;
+
+  select nama, jenis, aktif, induk_id into v_nama_lawan, v_jenis, v_aktif, v_induk
+  from toko.akun_perkiraan where kode = v_lawan;
+  if not found or v_jenis <> 'akun' or not coalesce(v_aktif, false) then
+    raise exception 'Lawan akun tidak bisa dipakai';
+  end if;
+  v_akar_lawan := v_lawan;
+  while v_induk is not null loop
+    select kode, induk_id into v_akar_lawan, v_induk from toko.akun_perkiraan where id = v_induk;
+  end loop;
+  v_akar_lawan := split_part(v_akar_lawan, '-', 1);
+
+  if v_arah = 'masuk' and not (v_akar_lawan = '4' and v_lawan not in ('4-1020', '4-1030')) then
+    raise exception 'Kas masuk memakai akun pendapatan';
+  end if;
+  if v_arah = 'keluar' and not (v_akar_lawan in ('5', '6') and v_lawan not in ('5-1000', '5-1010')) then
+    raise exception 'Kas keluar memakai akun biaya';
+  end if;
+  if v_arah = 'transfer' and v_lawan not like '1-11%' then
+    raise exception 'Transfer memakai dua akun kas';
+  end if;
+
+  v_judul := case
+    when v_arah = 'transfer' then 'Transfer kas: ' || v_ket
+    when v_arah = 'masuk' then 'Kas masuk: ' || v_ket
+    else 'Kas keluar: ' || v_ket
+  end;
+  v_nomor := toko.nomor_jurnal(v_tgl);
+  insert into toko.jurnal (id, nomor, tanggal, jenis, keterangan, dicatat_oleh)
+  values (v_id, v_nomor, v_tgl, 'kas_keluar', v_judul, nullif(v_oleh, ''));
+  if v_arah = 'keluar' then
+    insert into toko.jurnal_baris (jurnal_id, kode, nama, debit, kredit, urutan)
+    values
+      (v_id, v_lawan, v_nama_lawan, v_jumlah, 0, 1),
+      (v_id, v_kas, v_nama_kas, 0, v_jumlah, 2);
+  elsif v_arah = 'transfer' then
+    insert into toko.jurnal_baris (jurnal_id, kode, nama, debit, kredit, urutan)
+    values
+      (v_id, v_lawan, v_nama_lawan, v_jumlah, 0, 1),
+      (v_id, v_kas, v_nama_kas, 0, v_jumlah, 2);
+  else
+    insert into toko.jurnal_baris (jurnal_id, kode, nama, debit, kredit, urutan)
+    values
+      (v_id, v_kas, v_nama_kas, v_jumlah, 0, 1),
+      (v_id, v_lawan, v_nama_lawan, 0, v_jumlah, 2);
+  end if;
+
+  if v_kas = '1-1110' or v_lawan = '1-1110' then
+    insert into toko.kas_keluar (tanggal, jenis, keterangan, jumlah, jurnal_id, dicatat_oleh)
+    values (
+      v_tgl,
+      case
+        when v_arah = 'masuk' then 'masuk'
+        when v_arah = 'transfer' and v_lawan = '1-1110' then 'masuk'
+        else 'keluar'
+      end,
+      v_ket,
+      v_jumlah,
+      v_id,
+      nullif(v_oleh, '')
+    );
+  end if;
+  return v_nomor;
+end;
+$$;
+
 grant select, insert, update, delete on toko.kas_harian to anon, authenticated, service_role;
 grant select, insert, update, delete on toko.kas_keluar to anon, authenticated, service_role;
 grant execute on function toko.nomor_jurnal(date) to anon, authenticated, service_role;
@@ -627,6 +740,7 @@ grant execute on function toko.simpan_kas_harian(jsonb) to anon, authenticated, 
 grant execute on function toko.catat_biaya_kas(jsonb) to anon, authenticated, service_role;
 grant execute on function toko.catat_beli_kas(jsonb) to anon, authenticated, service_role;
 grant execute on function toko.catat_mutasi_kas(jsonb) to anon, authenticated, service_role;
+grant execute on function toko.catat_jurnal_kas(jsonb) to anon, authenticated, service_role;
 grant execute on function toko.hapus_mutasi_kas(jsonb) to anon, authenticated, service_role;
 grant execute on function toko.hapus_biaya_kas(jsonb) to anon, authenticated, service_role;
 

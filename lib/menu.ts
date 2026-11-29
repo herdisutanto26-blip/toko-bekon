@@ -14,9 +14,9 @@ export const menuToko: GrupMenu[] = [
   {
     group: "Transaksi",
     items: [
+      { href: "/kas-kasir", label: "Kas Kasir" },
       { href: "/pesanan", label: "Pesanan Penjualan" },
       { href: "/penjualan", label: "Penjualan" },
-      { href: "/kas-kasir", label: "Kas Kasir" },
       { href: "/retur-penjualan", label: "Retur Penjualan" },
       { href: "/pesanan-pembelian", label: "Pesanan Pembelian" },
       { href: "/pembelian", label: "Pembelian" },
