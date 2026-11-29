@@ -106,7 +106,7 @@ function potong<T>(daftar: T[], ukuran: number) {
 async function ambilPenjualan(buku: Buku, kata: string, dari: string, sampai: string) {
   const cari = teksAman(kata);
   const saring = Boolean(dari || sampai);
-  const batas = cari || saring ? 500 : buku === "bekon" ? 200 : 40;
+  const batas = cari || saring ? 1200 : buku === "bekon" ? 200 : 40;
   if (!cari) {
     const { data, error } = await dasarPenjualan(buku, dari, sampai).limit(batas);
     if (error) throw new Error(pesanError(error.message));
@@ -262,7 +262,7 @@ export default function PenjualanPage() {
         <p className="text-sm text-gray-500 mb-4">Memuat data...</p>
       ) : (
         <>
-          {(kata || dari || sampai) && <p className="text-xs text-gray-400 mb-2">{jumlah} nota{jumlah >= 500 ? ", menampilkan 500 pertama" : ""}</p>}
+          {(kata || dari || sampai) && <p className="text-xs text-gray-400 mb-2">{jumlah} nota{jumlah >= 1200 ? ", menampilkan 1.200 pertama" : ""}</p>}
           {buku === "bekon" ? (
             <DaftarBekon
               rows={rows}
@@ -348,7 +348,7 @@ export default function PenjualanPage() {
           dari={dari}
           sampai={sampai}
           cari={kata}
-          terpotong={jumlah >= 500}
+          terpotong={jumlah >= 1200}
         />
       )}
     </div>

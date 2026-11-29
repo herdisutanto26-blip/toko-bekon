@@ -70,16 +70,29 @@ export default function RugiLabaPage() {
   }, [dari, sampai]);
 
   const nilai = (kode: string) => {
+    const jurnal = bebanJurnal[kode] ?? 0;
     const kolom = kodeRugi[kode];
     if (kolom) {
       const jumlah = angka[kolom];
-      return kodePengurang.has(kode) ? -jumlah : jumlah;
+      const dasar = kodePengurang.has(kode) ? -jumlah : jumlah;
+      return dasar + jurnal;
     }
-    return bebanJurnal[kode] ?? 0;
+    return jurnal;
   };
+  const tampil = perkiraanBerisi(perkiraan, nilai);
   const pendapatan = jumlahKelompok(perkiraan, "4", nilai);
-  const hpp = angka.hppUmum + angka.hppBekon;
-  const bebanUsaha = Object.values(bebanJurnal).reduce((sum, nilaiBeban) => sum + nilaiBeban, 0);
+  const kodeHpp = new Set(["5-1000", "5-1010", "5-1110", "5-1200", "5-2300", "5-2400"]);
+  const hpp = perkiraan
+    .filter((akun) => kodeHpp.has(akun.kode))
+    .reduce((sum, akun) => sum + nilai(akun.kode), 0);
+  const biayaOperasi = jumlahKelompok(perkiraan, "6", nilai) + perkiraan
+    .filter((akun) => akun.jenis === "akun" && akun.kode.startsWith("5-") && !kodeHpp.has(akun.kode))
+    .reduce((sum, akun) => sum + nilai(akun.kode), 0);
+  const pendapatanLain = jumlahKelompok(perkiraan, "7", nilai);
+  const biayaLain = jumlahKelompok(perkiraan, "8", nilai);
+  const labaKotor = pendapatan - hpp;
+  const labaUsaha = labaKotor - biayaOperasi;
+  const labaRugi = labaUsaha + pendapatanLain - biayaLain;
 
   return (
     <div>
@@ -88,16 +101,36 @@ export default function RugiLabaPage() {
       <Status memuat={memuat} error={error} />
       {!memuat && !error && (
         <section className="max-w-2xl rounded-xl border border-gray-200 bg-white p-5">
-          <h2 className="mb-1 font-semibold text-gray-800">Laba kotor</h2>
+          <h2 className="mb-1 font-semibold text-gray-800">Laba rugi</h2>
           <p className="mb-3 text-xs text-gray-400">{dari} s/d {sampai}</p>
-          <Susunan daftar={perkiraan} kodeAkar={["4", "5"]} nilai={nilai} />
-          <Baris label="Laba kotor" nilai={pendapatan - hpp} tebal garis />
-          {bebanUsaha !== 0 && <Baris label="Laba usaha" nilai={pendapatan - hpp - bebanUsaha} tebal />}
+          <Susunan daftar={tampil} kodeAkar={["4", "5"]} nilai={nilai} />
+          <Baris label="Laba kotor" nilai={labaKotor} tebal garis />
+          <Susunan daftar={tampil} kodeAkar={["6"]} nilai={nilai} />
+          <Baris label="Laba usaha" nilai={labaUsaha} tebal garis />
+          <Susunan daftar={tampil} kodeAkar={["7", "8"]} nilai={nilai} />
+          <Baris label="Laba rugi" nilai={labaRugi} tebal garis />
         </section>
       )}
       <Catatan>
-        Susunan dan kode mengikuti Akun Perkiraan. Penjualan dan retur dihitung dari nota pada tanggal di atas. Retur mengurangi pendapatan. Harga pokok memakai harga beli pada baris nota. Beban operasional memakai pengeluaran kas kasir.
+        Penjualan dan retur nota baru dihitung dari nota pada tanggal di atas. Faktur iPOS yang masih terbuka tidak dihitung lagi sebagai penjualan, karena laba rugi iPOS sampai 16 November 2026 sudah masuk dari buku besar. Harga pokok nota baru memakai harga beli pada baris nota.
       </Catatan>
     </div>
   );
+}
+
+function perkiraanBerisi(daftar: AkunPerkiraan[], nilai: (kode: string) => number) {
+  const hidup = new Set<string>();
+  for (const akun of daftar) {
+    if (akun.jenis === "akun" && Math.abs(nilai(akun.kode)) >= 0.5) hidup.add(akun.id);
+  }
+  let tambah = true;
+  while (tambah) {
+    tambah = false;
+    for (const akun of daftar) {
+      if (hidup.has(akun.id) || !daftar.some((anak) => anak.induk_id === akun.id && hidup.has(anak.id))) continue;
+      hidup.add(akun.id);
+      tambah = true;
+    }
+  }
+  return daftar.filter((akun) => hidup.has(akun.id));
 }

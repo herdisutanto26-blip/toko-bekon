@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { PilihBuku, type Buku } from "@/components/PilihBuku";
 import { db, rpc, semua } from "@/lib/api";
+import { hutangRinci, piutangBuku, sisaPiutangAwal } from "@/lib/akuntansi";
 import InputUang from "@/components/InputUang";
 import { formatRp, labelProyek, sisaTagihan, todayIso } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
@@ -121,6 +122,13 @@ export default function Tagihan({ mode }: { mode: "piutang" | "hutang" }) {
     .slice()
     .sort((a, b) => (buku === "bekon" ? (a.kodeProyek ?? "").localeCompare(b.kodeProyek ?? "") || b.tanggal.localeCompare(a.tanggal) : 0));
   const totalSisa = tampilan.reduce((s, r) => s + sisaTagihan(r.grand, r.dibayar, r.retur), 0);
+  const daftarPenuh = !kata;
+  const totalBuku = piutang
+    ? (buku === "umum" && daftarPenuh ? piutangBuku + (totalSisa - sisaPiutangAwal) : totalSisa)
+    : (daftarPenuh ? totalSisa - hutangRinci.reduce((s, akun) => s + akun.saldo, 0) : totalSisa);
+  const judulSisa = piutang
+    ? (buku === "bekon" ? "piutang Bekon" : "piutang umum")
+    : (daftarPenuh ? "hutang dagang" : "hutang");
   const terpilih = tampilan.filter((r) => pilih[r.id]);
   const pihakSama = terpilih.every((r) => r.pihakId === terpilih[0]?.pihakId);
   const sisaTerpilih = terpilih.reduce((s, r) => s + sisaTagihan(r.grand, r.dibayar, r.retur), 0);
@@ -217,9 +225,16 @@ export default function Tagihan({ mode }: { mode: "piutang" | "hutang" }) {
         </div>
       ) : (
         <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-          <p className="border-b border-gray-100 px-4 py-3 text-sm font-medium text-gray-800">
-            Sisa {piutang ? (buku === "bekon" ? "piutang Bekon" : "piutang umum") : "hutang"} {formatRp(totalSisa)}
-          </p>
+          <div className="border-b border-gray-100 px-4 py-3">
+            <p className="text-sm font-medium text-gray-800">
+              Sisa {judulSisa} {formatRp(totalBuku)}
+            </p>
+            {!piutang && daftarPenuh && (
+              <p className="mt-1 text-xs text-gray-500">
+                {hutangRinci.map((akun) => `${akun.nama} ${formatRp(akun.saldo)}`).join(" · ")}
+              </p>
+            )}
+          </div>
           {bolehBayar && terpilih.length > 0 && (
             <div className="flex flex-wrap items-center gap-3 border-b border-gray-100 px-4 py-3">
               <p className="text-sm text-gray-800">

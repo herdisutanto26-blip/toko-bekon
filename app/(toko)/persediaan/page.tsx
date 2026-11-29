@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { db, rpc, semua } from "@/lib/api";
+import { nilaiStokAwal, persediaanBuku } from "@/lib/akuntansi";
 import { useAuth } from "@/lib/auth";
 import { formatRp, pesanError, todayIso } from "@/lib/format";
 
@@ -115,7 +116,8 @@ export default function PersediaanPage() {
     );
   }, [barang, cari]);
 
-  const nilai = barang.reduce((s, item) => s + Number(item.stok) * Number(item.harga_beli), 0);
+  const nilaiStok = barang.reduce((s, item) => s + Number(item.stok) * Number(item.harga_beli), 0);
+  const nilai = persediaanBuku + (nilaiStok - nilaiStokAwal);
 
   function buka(mode: Jenis) {
     setJenis(mode);
@@ -210,7 +212,7 @@ export default function PersediaanPage() {
         <div>
           <h1 className="text-2xl font-bold text-gray-800">Persediaan</h1>
           <p className="mt-1 max-w-2xl text-sm text-gray-600">
-            Stok gudang dan penyesuaian cek fisik. Item masuk menambah stok, item keluar mengurangi stok. Nilainya ikut berubah di Neraca.
+            Stok gudang dan penyesuaian cek fisik. Item masuk menambah stok, item keluar mengurangi stok. Nilai persediaan di halaman ini sama dengan baris Persediaan di Neraca.
           </p>
         </div>
         <div className="flex gap-2">

@@ -36,7 +36,7 @@ async function ambilPembelian(kata: string, dari: string, sampai: string) {
   const cari = teksAman(kata);
   const saring = Boolean(dari || sampai);
   if (!cari) {
-    const { data, error } = await dasarPembelian(dari, sampai).limit(saring ? 500 : 40);
+    const { data, error } = await dasarPembelian(dari, sampai).limit(saring ? 500 : 80);
     if (error) throw new Error(pesanError(error.message));
     const rows = (data ?? []) as unknown as Row[];
     return { rows, jumlah: rows.length };
