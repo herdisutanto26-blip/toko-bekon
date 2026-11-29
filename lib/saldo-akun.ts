@@ -1,10 +1,11 @@
 export type SaldoAkun = { kode: string; nama: string; saldo: number };
 
-// Kas dan bank mengikuti jurnal sampai 29 Oktober 2026, ditambah kas masuk, kas keluar, dan pelunasan hutang yang sudah tercatat sampai 7 November tetapi belum masuk jurnal.
+// Saldo buku iPOS 4 sampai jurnal terakhir 16 November 2026 (cadangan tobek291126).
 export const kasBank: SaldoAkun[] = [
-  { kode: "1-1110", nama: "Kas kasir", saldo: -2584545 },
-  { kode: "1-1120", nama: "Bank BCA", saldo: 3275901 },
+  { kode: "1-1110", nama: "Kas kasir", saldo: -1139295 },
+  { kode: "1-1120", nama: "Bank BCA", saldo: 6537024 },
   { kode: "1-1130", nama: "Bank BSI", saldo: 200000 },
+  { kode: "1-1150", nama: "Kas kecil", saldo: 400000 },
   { kode: "1-1163", nama: "Kasbon Hilman", saldo: 100000 },
   { kode: "1-1171", nama: "Shopee beli", saldo: 40376 },
   { kode: "1-1172", nama: "Shopee jual", saldo: 44000 },
@@ -16,5 +17,5 @@ export const asetTetap: SaldoAkun[] = [
 ];
 
 export const kewajibanLain: SaldoAkun[] = [
-  { kode: "2-3200", nama: "Setoran dimuka belum dijurnal", saldo: 50000000 },
+  { kode: "2-3200", nama: "Pembayaran dimuka Bekon", saldo: 522000000 },
 ];
