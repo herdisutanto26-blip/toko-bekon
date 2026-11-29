@@ -11,6 +11,18 @@ from toko.akun_perkiraan p
 where p.kode = '5'
 on conflict (kode) do nothing;
 
+insert into toko.akun_perkiraan (kode, nama, jenis, induk_id)
+select '4-1100', 'Penerimaan lain-lain', 'akun', p.id
+from toko.akun_perkiraan p
+where p.kode = '4'
+on conflict (kode) do nothing;
+
+insert into toko.akun_perkiraan (kode, nama, jenis, induk_id)
+select '1-1140', 'Kas kecil', 'akun', p.id
+from toko.akun_perkiraan p
+where p.kode = '1-1'
+on conflict (kode) do nothing;
+
 do $$
 declare
   r record;
@@ -38,10 +50,26 @@ create table if not exists toko.kas_harian (
   updated_at timestamptz not null default now()
 );
 
+do $$
+declare
+  r record;
+begin
+  for r in
+    select con.conname
+    from pg_constraint con
+    join pg_class rel on rel.oid = con.conrelid
+    join pg_namespace nsp on nsp.oid = rel.relnamespace
+    where nsp.nspname = 'toko' and rel.relname = 'kas_harian' and con.contype = 'c'
+      and pg_get_constraintdef(con.oid) ilike '%uang_awal%'
+  loop
+    execute format('alter table toko.kas_harian drop constraint %I', r.conname);
+  end loop;
+end $$;
+
 create table if not exists toko.kas_keluar (
   id uuid primary key default gen_random_uuid(),
   tanggal date not null,
-  jenis text not null check (jenis in ('biaya', 'barang', 'retur')),
+  jenis text not null check (jenis in ('biaya', 'barang', 'retur', 'masuk', 'keluar')),
   keterangan text not null,
   jumlah numeric not null check (jumlah >= 0),
   jurnal_id uuid references toko.jurnal (id),
@@ -52,6 +80,25 @@ create table if not exists toko.kas_keluar (
 );
 
 create index if not exists kas_keluar_tanggal_idx on toko.kas_keluar (tanggal);
+
+do $$
+declare
+  r record;
+begin
+  for r in
+    select con.conname
+    from pg_constraint con
+    join pg_class rel on rel.oid = con.conrelid
+    join pg_namespace nsp on nsp.oid = rel.relnamespace
+    where nsp.nspname = 'toko' and rel.relname = 'kas_keluar' and con.contype = 'c'
+      and pg_get_constraintdef(con.oid) ilike '%jenis%'
+  loop
+    execute format('alter table toko.kas_keluar drop constraint %I', r.conname);
+  end loop;
+end $$;
+
+alter table toko.kas_keluar add constraint kas_keluar_jenis_check
+  check (jenis in ('biaya', 'barang', 'retur', 'masuk', 'keluar'));
 
 create or replace function toko.nomor_jurnal(p_tanggal date)
 returns text
@@ -89,6 +136,33 @@ begin
   values
     (v_id, p_lawan_kode, p_lawan_nama, p_jumlah, 0, 1),
     (v_id, '1-1110', 'Kas kasir', 0, p_jumlah, 2);
+  return v_id;
+end;
+$$;
+
+create or replace function toko.jurnal_kas_masuk(
+  p_tanggal date,
+  p_ket text,
+  p_lawan_kode text,
+  p_lawan_nama text,
+  p_jumlah numeric,
+  p_oleh text
+)
+returns uuid
+language plpgsql
+as $$
+declare
+  v_id uuid := gen_random_uuid();
+begin
+  if p_jumlah <= 0 then
+    raise exception 'Jumlah kas tidak valid';
+  end if;
+  insert into toko.jurnal (id, nomor, tanggal, jenis, keterangan, dicatat_oleh)
+  values (v_id, toko.nomor_jurnal(p_tanggal), p_tanggal, 'kas_keluar', p_ket, nullif(p_oleh, ''));
+  insert into toko.jurnal_baris (jurnal_id, kode, nama, debit, kredit, urutan)
+  values
+    (v_id, '1-1110', 'Kas kasir', p_jumlah, 0, 1),
+    (v_id, p_lawan_kode, p_lawan_nama, 0, p_jumlah, 2);
   return v_id;
 end;
 $$;
@@ -184,7 +258,10 @@ set search_path = toko, public
 as $$
 declare
   v_tgl date := coalesce((payload->>'tanggal')::date, current_date);
-  v_lalu numeric;
+  v_sejak date;
+  v_dasar numeric;
+  v_awal_baru numeric := 0;
+  v_asal text := 'jurnal';
   v_awal numeric;
   v_hitung numeric;
   v_oleh text;
@@ -197,27 +274,58 @@ declare
 begin
   perform toko.selaraskan_retur_kas(v_tgl);
 
-  select uang_hitung into v_lalu
+  select tanggal, uang_hitung into v_sejak, v_dasar
   from toko.kas_harian
   where tanggal < v_tgl and uang_hitung is not null
   order by tanggal desc
   limit 1;
 
+  if v_dasar is not null then
+    select v_dasar + coalesce(sum(b.debit - b.kredit), 0) into v_awal_baru
+    from toko.jurnal j
+    join toko.jurnal_baris b on b.jurnal_id = j.id and b.kode = '1-1110'
+    where j.tanggal > v_sejak and j.tanggal < v_tgl;
+    v_asal := 'hitungan';
+  else
+    select coalesce(sum(b.debit - b.kredit), 0) into v_awal_baru
+    from toko.jurnal j
+    join toko.jurnal_baris b on b.jurnal_id = j.id and b.kode = '1-1110'
+    where j.tanggal < v_tgl;
+    v_asal := 'jurnal';
+  end if;
+  v_awal_baru := round(coalesce(v_awal_baru, 0), 2);
+
   insert into toko.kas_harian (tanggal, uang_awal)
-  values (v_tgl, coalesce(v_lalu, 0))
+  values (v_tgl, v_awal_baru)
   on conflict (tanggal) do nothing;
 
   select uang_awal, uang_hitung, dicatat_oleh into v_awal, v_hitung, v_oleh
   from toko.kas_harian where tanggal = v_tgl;
 
+  if v_oleh is null or (v_awal = 0 and v_hitung is null) then
+    update toko.kas_harian set uang_awal = v_awal_baru, updated_at = now() where tanggal = v_tgl;
+    v_awal := v_awal_baru;
+  else
+    v_asal := 'simpanan';
+  end if;
+
   select coalesce(jsonb_agg(jsonb_build_object(
+    'id', k.id,
     'nomor', j.nomor,
-    'keterangan', coalesce(j.keterangan, ''),
-    'jumlah', b.debit
+    'keterangan', coalesce(nullif(k.keterangan, ''), j.keterangan, ''),
+    'jumlah', b.debit,
+    'manual', coalesce(k.jenis = 'masuk', false),
+    'akun', (
+      select jb.kode || ' ' || jb.nama
+      from toko.jurnal_baris jb
+      where jb.jurnal_id = j.id and jb.kode <> '1-1110'
+      limit 1
+    )
   ) order by j.nomor), '[]'::jsonb), coalesce(sum(b.debit), 0)
   into v_masuk, v_masuk_total
   from toko.jurnal j
   join toko.jurnal_baris b on b.jurnal_id = j.id and b.kode = '1-1110' and b.debit > 0
+  left join toko.kas_keluar k on k.jurnal_id = j.id and k.jenis = 'masuk'
   where j.tanggal = v_tgl;
 
   select coalesce(jsonb_agg(jsonb_build_object(
@@ -246,20 +354,27 @@ begin
     'jenis', k.jenis,
     'keterangan', k.keterangan,
     'jumlah', k.jumlah,
-    'nomor_beli', p.nomor_po
+    'nomor_beli', p.nomor_po,
+    'akun', (
+      select jb.kode || ' ' || jb.nama
+      from toko.jurnal_baris jb
+      where jb.jurnal_id = k.jurnal_id and jb.kode <> '1-1110'
+      limit 1
+    )
   ) order by k.created_at), '[]'::jsonb)
   into v_keluar
   from toko.kas_keluar k
   left join toko.pembelian p on p.id = k.pembelian_id
-  where k.tanggal = v_tgl and k.jenis in ('biaya', 'barang');
+  where k.tanggal = v_tgl and k.jenis in ('biaya', 'barang', 'keluar');
 
   v_keluar_total := v_keluar_total + coalesce((
-    select sum(jumlah) from toko.kas_keluar where tanggal = v_tgl
+    select sum(jumlah) from toko.kas_keluar where tanggal = v_tgl and jenis <> 'masuk'
   ), 0);
 
   return jsonb_build_object(
     'tanggal', v_tgl,
     'uang_awal', v_awal,
+    'asal_awal', v_asal,
     'uang_hitung', v_hitung,
     'dicatat_oleh', v_oleh,
     'masuk', v_masuk,
@@ -284,7 +399,7 @@ declare
   v_awal numeric := coalesce((payload->>'uang_awal')::numeric, 0);
   v_hitung numeric := nullif(payload->>'uang_hitung', '')::numeric;
 begin
-  if v_awal < 0 or (v_hitung is not null and v_hitung < 0) then
+  if v_hitung is not null and v_hitung < 0 then
     raise exception 'Jumlah uang tidak valid';
   end if;
   insert into toko.kas_harian (tanggal, uang_awal, uang_hitung, dicatat_oleh)
@@ -384,6 +499,101 @@ begin
 end;
 $$;
 
+create or replace function toko.catat_mutasi_kas(payload jsonb)
+returns uuid
+language plpgsql
+security definer
+set search_path = toko, public
+as $$
+declare
+  v_tgl date := coalesce((payload->>'tanggal')::date, current_date);
+  v_arah text := payload->>'arah';
+  v_ket text := nullif(trim(payload->>'keterangan'), '');
+  v_jumlah numeric := round(coalesce((payload->>'jumlah')::numeric, 0), 2);
+  v_kode text := nullif(trim(payload->>'kode_lawan'), '');
+  v_nama text;
+  v_jenis text;
+  v_aktif boolean;
+  v_induk uuid;
+  v_akar text;
+  v_kas boolean := false;
+  v_jurnal uuid;
+  v_id uuid;
+  v_oleh text := coalesce(payload->>'dicatat_oleh', '');
+begin
+  if v_arah not in ('masuk', 'keluar') then
+    raise exception 'Arah kas tidak valid';
+  end if;
+  if v_ket is null then
+    raise exception 'Keterangan wajib diisi';
+  end if;
+  if v_jumlah <= 0 then
+    raise exception 'Jumlah harus lebih dari nol';
+  end if;
+  if v_kode is null then
+    raise exception 'Pilih lawan akun';
+  end if;
+  select nama, jenis, aktif, induk_id into v_nama, v_jenis, v_aktif, v_induk
+  from toko.akun_perkiraan
+  where kode = v_kode;
+  if not found or v_jenis <> 'akun' or not coalesce(v_aktif, false) then
+    raise exception 'Lawan akun tidak bisa dipakai';
+  end if;
+  v_akar := v_kode;
+  while v_induk is not null loop
+    select kode, induk_id into v_akar, v_induk from toko.akun_perkiraan where id = v_induk;
+  end loop;
+  v_akar := split_part(v_akar, '-', 1);
+  v_kas := v_kode like '1-1%' and v_kode not in ('1-1110', '1-1300', '1-1310', '1-1320');
+  if v_arah = 'masuk' and not (v_kas or (v_akar = '4' and v_kode not in ('4-1020', '4-1030'))) then
+    raise exception 'Uang masuk memakai akun kas lain atau akun pendapatan';
+  end if;
+  if v_arah = 'keluar' and not (v_kas or (v_akar = '5' and v_kode not in ('5-1000', '5-1010'))) then
+    raise exception 'Uang keluar memakai akun kas lain atau akun biaya';
+  end if;
+  if v_arah = 'masuk' then
+    v_jurnal := toko.jurnal_kas_masuk(
+      v_tgl,
+      case when v_kas then 'Transfer dari ' || v_nama || ': ' || v_ket else 'Kas masuk: ' || v_ket end,
+      v_kode, v_nama, v_jumlah, v_oleh
+    );
+  else
+    v_jurnal := toko.jurnal_kas_keluar(
+      v_tgl,
+      case when v_kas then 'Transfer ke ' || v_nama || ': ' || v_ket else 'Kas keluar: ' || v_ket end,
+      v_kode, v_nama, v_jumlah, v_oleh
+    );
+  end if;
+  insert into toko.kas_keluar (tanggal, jenis, keterangan, jumlah, jurnal_id, dicatat_oleh)
+  values (v_tgl, v_arah, v_ket, v_jumlah, v_jurnal, nullif(v_oleh, ''))
+  returning id into v_id;
+  return v_id;
+end;
+$$;
+
+create or replace function toko.hapus_mutasi_kas(payload jsonb)
+returns uuid
+language plpgsql
+security definer
+set search_path = toko, public
+as $$
+declare
+  v_id uuid := nullif(payload->>'id', '')::uuid;
+  v_jurnal uuid;
+begin
+  select jurnal_id into v_jurnal
+  from toko.kas_keluar
+  where id = v_id and jenis in ('masuk', 'keluar', 'biaya')
+  for update;
+  if not found then
+    raise exception 'Catatan kas manual tidak ditemukan';
+  end if;
+  delete from toko.kas_keluar where id = v_id;
+  delete from toko.jurnal where id = v_jurnal;
+  return v_id;
+end;
+$$;
+
 create or replace function toko.hapus_biaya_kas(payload jsonb)
 returns uuid
 language plpgsql
@@ -401,9 +611,7 @@ begin
   if not found then
     raise exception 'Biaya kas tidak ditemukan';
   end if;
-  delete from toko.kas_keluar where id = v_id;
-  delete from toko.jurnal where id = v_jurnal;
-  return v_id;
+  return toko.hapus_mutasi_kas(payload);
 end;
 $$;
 
@@ -411,12 +619,15 @@ grant select, insert, update, delete on toko.kas_harian to anon, authenticated, 
 grant select, insert, update, delete on toko.kas_keluar to anon, authenticated, service_role;
 grant execute on function toko.nomor_jurnal(date) to anon, authenticated, service_role;
 grant execute on function toko.jurnal_kas_keluar(date, text, text, text, numeric, text) to anon, authenticated, service_role;
+grant execute on function toko.jurnal_kas_masuk(date, text, text, text, numeric, text) to anon, authenticated, service_role;
 grant execute on function toko.ubah_jumlah_jurnal(uuid, numeric) to anon, authenticated, service_role;
 grant execute on function toko.selaraskan_retur_kas(date) to anon, authenticated, service_role;
 grant execute on function toko.buka_kas_kasir(jsonb) to anon, authenticated, service_role;
 grant execute on function toko.simpan_kas_harian(jsonb) to anon, authenticated, service_role;
 grant execute on function toko.catat_biaya_kas(jsonb) to anon, authenticated, service_role;
 grant execute on function toko.catat_beli_kas(jsonb) to anon, authenticated, service_role;
+grant execute on function toko.catat_mutasi_kas(jsonb) to anon, authenticated, service_role;
+grant execute on function toko.hapus_mutasi_kas(jsonb) to anon, authenticated, service_role;
 grant execute on function toko.hapus_biaya_kas(jsonb) to anon, authenticated, service_role;
 
 alter table toko.kas_harian enable row level security;
