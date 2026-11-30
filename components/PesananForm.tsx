@@ -592,11 +592,10 @@ function LembarPesanan({
       telepon={pihak?.telepon ?? undefined}
       baris={isi.map((b) => {
         const item = produk.find((p) => p.id === b.produk_id);
-        const pilihan = item ? daftarPilihan(item).find((p) => p.satuan === b.satuan) ?? daftarPilihan(item)[0] : null;
         const jumlah = Number(b.qty || 0) * Number(b.harga || 0);
         return {
           key: b.key,
-          nama: pilihan ? labelPilihan(pilihan) : "Barang",
+          nama: item?.nama || "Barang",
           qty: `${Number(b.qty)}${b.satuan ? ` ${b.satuan}` : ""}`,
           harga: formatRp(Number(b.harga || 0)),
           jumlah: formatRp(jumlah),

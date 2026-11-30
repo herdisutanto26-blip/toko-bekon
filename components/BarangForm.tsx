@@ -107,6 +107,22 @@ export default function BarangForm({
   const [nomorNota, setNomorNota] = useState("");
   const [siap, setSiap] = useState(!notaId);
   const [cadangan, setCadangan] = useState<Record<string, number>>({});
+  const [menuCetak, setMenuCetak] = useState(false);
+
+  useEffect(() => {
+    const selesai = () => { delete document.body.dataset.cetak; };
+    window.addEventListener("afterprint", selesai);
+    return () => {
+      window.removeEventListener("afterprint", selesai);
+      delete document.body.dataset.cetak;
+    };
+  }, []);
+
+  function cetakDokumen(jenis: "nota" | "surat") {
+    setMenuCetak(false);
+    document.body.dataset.cetak = jenis;
+    window.print();
+  }
 
   useEffect(() => {
     semua<ProdukRingkas>((dari, sampai) =>
@@ -462,7 +478,7 @@ export default function BarangForm({
             <InputUang value={diskon} onChange={setDiskon} className="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2 text-right" />
           </label>
         )}
-        {jual && cara === "kasir" && (
+        {jual && saluran === "kasir" && cara === "kasir" && (
           <>
             <label className="text-sm text-gray-600">
               Bayar
@@ -488,18 +504,36 @@ export default function BarangForm({
       <div className="flex items-center justify-between gap-3">
         <p className="font-semibold text-gray-800">Total {formatRp(grand)}</p>
         <div className="flex flex-wrap gap-2">
-          <TombolCetak
-            disabled={!baris.some((b) => b.produk_id && Number(b.qty) > 0)}
-            className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-semibold text-gray-800 disabled:cursor-not-allowed disabled:opacity-40"
-          />
+          {jual ? (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setMenuCetak((buka) => !buka)}
+                disabled={!baris.some((b) => b.produk_id && Number(b.qty) > 0)}
+                className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-semibold text-gray-800 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                Cetak/PDF
+              </button>
+              {menuCetak && (
+                <div className="absolute bottom-full right-0 z-10 mb-1 w-44 overflow-hidden rounded-lg border border-gray-200 bg-white shadow-lg">
+                  <button type="button" onClick={() => cetakDokumen("nota")} className="block w-full px-3 py-2 text-left text-sm text-gray-900 hover:bg-gray-50">
+                    Cetak nota
+                  </button>
+                  <button type="button" onClick={() => cetakDokumen("surat")} className="block w-full px-3 py-2 text-left text-sm text-gray-900 hover:bg-gray-50">
+                    Cetak surat jalan
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <TombolCetak
+              disabled={!baris.some((b) => b.produk_id && Number(b.qty) > 0)}
+              className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-semibold text-gray-800 disabled:cursor-not-allowed disabled:opacity-40"
+            />
+          )}
           {onBatal && (
             <button type="button" onClick={onBatal} className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700">
               Batal
-            </button>
-          )}
-          {jual && (
-            <button type="button" onClick={() => simpan(true)} disabled={saving || user?.latihan} className="rounded-lg border border-orange-600 px-4 py-2 text-sm font-medium text-orange-700 disabled:opacity-50">
-              {saving ? "Menyimpan..." : "Simpan dan cetak"}
             </button>
           )}
           <button type="button" onClick={() => simpan(false)} disabled={saving || user?.latihan} className="bg-orange-600 text-white px-4 py-2 rounded-lg text-sm font-medium disabled:opacity-50">
@@ -547,31 +581,46 @@ function LembarNota({
   catatan: string;
 }) {
   const isi = baris.filter((b) => b.produk_id && Number(b.qty) > 0);
+  const barisCetak = isi.map((b) => {
+    const item = produk.find((p) => p.id === b.produk_id);
+    const jumlah = Number(b.qty || 0) * Number(b.harga || 0);
+    return {
+      key: b.key,
+      nama: item?.nama || "Barang",
+      qty: `${Number(b.qty)}${b.satuan ? ` ${b.satuan}` : ""}`,
+      harga: formatRp(Number(b.harga || 0)),
+      jumlah: formatRp(jumlah),
+    };
+  });
+  const identitas = {
+    nomor,
+    tanggal,
+    pihakLabel: jual ? "Pelanggan" : "Supplier",
+    pihak: pihak?.nama || (jual ? "Umum" : "Supplier belum dipilih"),
+    alamat: pihak?.alamat ?? undefined,
+    telepon: pihak?.telepon ?? undefined,
+    baris: barisCetak,
+    catatan,
+  };
   return (
-    <LembarCetak
-      judul={jual ? "Nota Penjualan" : "Nota Pembelian"}
-      nomor={nomor}
-      tanggal={tanggal}
-      pihakLabel={jual ? "Pelanggan" : "Supplier"}
-      pihak={pihak?.nama || (jual ? "Umum" : "Supplier belum dipilih")}
-      alamat={pihak?.alamat ?? undefined}
-      telepon={pihak?.telepon ?? undefined}
-      baris={isi.map((b) => {
-        const item = produk.find((p) => p.id === b.produk_id);
-        const pilihan = item ? daftarPilihan(item).find((p) => p.satuan === b.satuan) ?? daftarPilihan(item)[0] : null;
-        const jumlah = Number(b.qty || 0) * Number(b.harga || 0);
-        return {
-          key: b.key,
-          nama: pilihan ? labelPilihan(pilihan) : "Barang",
-          qty: `${Number(b.qty)}${b.satuan ? ` ${b.satuan}` : ""}`,
-          harga: formatRp(Number(b.harga || 0)),
-          jumlah: formatRp(jumlah),
-        };
-      })}
-      tambahan={jual && diskon > 0 ? [{ label: "Subtotal", nilai: formatRp(total) }, { label: "Diskon", nilai: formatRp(diskon) }] : undefined}
-      total={grand}
-      catatan={catatan}
-    />
+    <>
+      <LembarCetak
+        {...identitas}
+        judul={jual ? "Nota Penjualan" : "Nota Pembelian"}
+        kelas="lembar-nota"
+        tambahan={jual && diskon > 0 ? [{ label: "Subtotal", nilai: formatRp(total) }, { label: "Diskon", nilai: formatRp(diskon) }] : undefined}
+        total={grand}
+      />
+      {jual && (
+        <LembarCetak
+          {...identitas}
+          judul="Surat Jalan"
+          kelas="lembar-surat"
+          tanpaHarga
+          total={0}
+        />
+      )}
+    </>
   );
 }
 

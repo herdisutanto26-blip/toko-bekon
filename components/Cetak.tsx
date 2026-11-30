@@ -105,6 +105,8 @@ export function LembarCetak({
   total,
   catatan,
   kaki,
+  tanpaHarga = false,
+  kelas = "lembar-nota",
 }: {
   judul: string;
   nomor: string;
@@ -118,6 +120,8 @@ export function LembarCetak({
   total: number;
   catatan?: string;
   kaki?: string;
+  tanpaHarga?: boolean;
+  kelas?: string;
 }) {
   const [profil, setProfil] = useState<Profil | null>(null);
   useEffect(() => {
@@ -127,7 +131,7 @@ export function LembarCetak({
   }, []);
   if (typeof document === "undefined") return null;
   return createPortal(
-    <article className="rekap-cetak lembar-cetak bg-white text-gray-900">
+    <article className={`rekap-cetak lembar-cetak bg-white text-gray-900 ${kelas}`}>
       <style>{gayaLembar}</style>
       <header className="mb-5 border-b border-gray-400 pb-4">
         <Merek logo="h-12 w-auto" nama="text-2xl" />
@@ -143,10 +147,10 @@ export function LembarCetak({
       <table className="mb-4 mt-4 w-full table-fixed border-collapse text-sm">
         <thead>
           <tr className="border-y border-gray-400 text-left">
-            <th className="w-[46%] py-1.5 pr-2 font-medium">Barang</th>
-            <th className="w-[14%] py-1.5 pr-2 text-right font-medium">Qty</th>
-            <th className="w-[20%] py-1.5 pr-2 text-right font-medium">Harga</th>
-            <th className="w-[20%] py-1.5 text-right font-medium">Jumlah</th>
+            <th className={`${tanpaHarga ? "w-[70%]" : "w-[46%]"} py-1.5 pr-2 font-medium`}>Barang</th>
+            <th className={`${tanpaHarga ? "w-[30%]" : "w-[14%]"} py-1.5 pr-2 text-right font-medium`}>Qty</th>
+            {!tanpaHarga && <th className="w-[20%] py-1.5 pr-2 text-right font-medium">Harga</th>}
+            {!tanpaHarga && <th className="w-[20%] py-1.5 text-right font-medium">Jumlah</th>}
           </tr>
         </thead>
         <tbody>
@@ -154,17 +158,23 @@ export function LembarCetak({
             <tr key={b.key} className="border-b border-gray-200">
               <td className="py-1.5 pr-2 break-words">{b.nama}</td>
               <td className="py-1.5 pr-2 text-right">{b.qty}</td>
-              <td className="py-1.5 pr-2 text-right">{b.harga}</td>
-              <td className="py-1.5 text-right">{b.jumlah}</td>
+              {!tanpaHarga && <td className="py-1.5 pr-2 text-right">{b.harga}</td>}
+              {!tanpaHarga && <td className="py-1.5 text-right">{b.jumlah}</td>}
             </tr>
           ))}
         </tbody>
       </table>
-      {tambahan?.map((barisTambahan) => (
+      {!tanpaHarga && tambahan?.map((barisTambahan) => (
         <p key={barisTambahan.label} className="text-right text-sm">{barisTambahan.label} {barisTambahan.nilai}</p>
       ))}
-      <p className="text-right text-base font-bold">Total {formatRp(total)}</p>
+      {!tanpaHarga && <p className="text-right text-base font-bold">Total {formatRp(total)}</p>}
       {catatan?.trim() && <p className="mt-4 text-sm">Catatan: {catatan.trim()}</p>}
+      {tanpaHarga && (
+        <div className="mt-12 grid grid-cols-2 text-sm">
+          <p>Pengirim</p>
+          <p className="text-right">Penerima</p>
+        </div>
+      )}
       {kaki && <p className="mt-8 text-sm text-gray-700">{kaki}</p>}
     </article>,
     document.body

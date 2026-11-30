@@ -125,6 +125,10 @@ textarea::placeholder {
   .rekap-cetak {
     display: block !important;
   }
+  body[data-cetak="nota"] .lembar-surat,
+  body[data-cetak="surat"] .lembar-nota {
+    display: none !important;
+  }
   .rekap-cetak tr {
     break-inside: avoid;
     page-break-inside: avoid;

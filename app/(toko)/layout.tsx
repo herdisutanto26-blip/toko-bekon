@@ -93,7 +93,7 @@ function Shell({ children }: { children: React.ReactNode }) {
             if (items.length === 0) return null;
             return (
               <div key={section.group}>
-                <p className="mb-1 px-2 text-xs font-bold uppercase tracking-wider text-gray-600">
+                <p className="mb-1 px-2 text-sm font-bold uppercase tracking-wide text-gray-950">
                   {section.group}
                 </p>
                 {items.map((item) => {
@@ -103,8 +103,8 @@ function Shell({ children }: { children: React.ReactNode }) {
                       key={item.href}
                       href={item.href}
                       onClick={() => setMenuBuka(false)}
-                      className={`block rounded-lg px-3 py-3 text-base font-semibold md:py-2 md:text-sm ${
-                        active ? "bg-merek-biru-lembut text-merek-biru-tua" : "text-gray-900 hover:bg-gray-100"
+                      className={`block rounded-lg px-3 py-3 text-base font-normal md:py-2 md:text-sm ${
+                        active ? "bg-merek-biru-lembut text-merek-biru-tua" : "text-gray-700 hover:bg-gray-100"
                       }`}
                     >
                       {item.label}

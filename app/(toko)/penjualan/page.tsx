@@ -323,12 +323,7 @@ export default function PenjualanPage() {
           <div className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
             <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
               <h2 className="font-semibold text-gray-900">Ubah nota</h2>
-              <div className="flex items-center gap-2">
-                <button type="button" onClick={() => router.push(`/penjualan/${ubahId}`)} className="rounded-lg border border-gray-300 px-3 py-1.5 text-sm text-gray-700">
-                  Cetak
-                </button>
-                <button type="button" onClick={() => setUbahId(null)} className="inline-flex h-10 w-10 items-center justify-center text-2xl leading-none text-gray-900" aria-label="Tutup">&times;</button>
-              </div>
+              <button type="button" onClick={() => setUbahId(null)} className="inline-flex h-10 w-10 items-center justify-center text-2xl leading-none text-gray-900" aria-label="Tutup">&times;</button>
             </div>
             <div className="overflow-y-auto px-5 py-5">
               <BarangForm

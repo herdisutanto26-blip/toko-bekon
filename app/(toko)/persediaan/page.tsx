@@ -128,6 +128,7 @@ function barisKosong(): BarisForm {
 export default function PersediaanPage() {
   const { user } = useAuth();
   const lihatBeli = bolehLihatHargaBeli(user);
+  const bolehCatat = !!user && user.peran !== "kasir";
   const [barang, setBarang] = useState<Barang[]>([]);
   const [susulan, setSusulan] = useState(0);
   const [nota, setNota] = useState<Nota[]>([]);
@@ -206,6 +207,7 @@ export default function PersediaanPage() {
   const totalJual = barang.reduce((s, item) => s + nilaiJualBarang(item), 0);
 
   function bukaBarang(item: Barang, satuan?: string) {
+    if (!bolehCatat) return;
     setPilihan(item);
     setArah("masuk");
     setSatuanPopup(satuan || satuanDasar(item).satuan);
@@ -217,7 +219,7 @@ export default function PersediaanPage() {
   }
 
   async function simpanPopup() {
-    if (!pilihan) return;
+    if (!bolehCatat || !pilihan) return;
     const unit = daftarSatuan(pilihan).find((satuan) => satuan.satuan === satuanPopup) ?? satuanDasar(pilihan);
     const qtySatuan = Number(qtyPopup);
     if (!Number.isFinite(qtySatuan) || qtySatuan <= 0) {
@@ -262,6 +264,7 @@ export default function PersediaanPage() {
   const stokSesudahSatuan = stokKeSatuan(stokSesudah, unitPopup.konversi);
 
   function buka(mode: Jenis) {
+    if (!bolehCatat) return;
     setJenis(mode);
     setUbahId("");
     setNomorUbah("");
@@ -273,6 +276,7 @@ export default function PersediaanPage() {
   }
 
   function bukaUbah(item: Nota) {
+    if (!bolehCatat) return;
     const rinci = daftarItem(item.penyesuaian_stok_item);
     setJenis(item.jenis);
     setUbahId(item.id);
@@ -315,7 +319,7 @@ export default function PersediaanPage() {
   }
 
   async function simpan() {
-    if (!jenis) return;
+    if (!bolehCatat || !jenis) return;
     const isi = baris
       .map((row) => ({ produk_id: row.produkId, qty: qtyKeStok(Number(row.qty), konversiAngka(row.konversi)) }))
       .filter((row) => row.produk_id);
@@ -382,17 +386,21 @@ export default function PersediaanPage() {
         <div>
           <h1 className="text-2xl font-bold text-gray-800">Persediaan</h1>
           <p className="mt-1 max-w-2xl text-sm text-gray-600">
-            Stok gudang dan penyesuaian cek fisik. Klik nama barang untuk menyesuaikan stok barang itu. Barang yang punya lebih dari satu satuan, misalnya sak dan kg, menampilkan semuanya. Klik satuannya untuk memakai satuan itu. Item masuk menambah stok, item keluar mengurangi stok.{lihatBeli ? " Nilai persediaan di halaman ini sama dengan baris Persediaan di Neraca." : ""}
+            {bolehCatat
+              ? `Stok gudang dan penyesuaian cek fisik. Klik nama barang untuk menyesuaikan stok barang itu. Barang yang punya lebih dari satu satuan, misalnya sak dan kg, menampilkan semuanya. Klik satuannya untuk memakai satuan itu. Item masuk menambah stok, item keluar mengurangi stok.${lihatBeli ? " Nilai persediaan di halaman ini sama dengan baris Persediaan di Neraca." : ""}`
+              : "Stok gudang. Barang yang punya lebih dari satu satuan, misalnya sak dan kg, menampilkan semuanya."}
           </p>
         </div>
-        <div className="flex gap-2">
-          <button type="button" onClick={() => buka("masuk")} className="rounded-lg bg-orange-600 px-3 py-2 text-sm font-medium text-white hover:bg-orange-700">
-            Item masuk
-          </button>
-          <button type="button" onClick={() => buka("keluar")} className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-900 hover:bg-gray-50">
-            Item keluar
-          </button>
-        </div>
+        {bolehCatat && (
+          <div className="flex gap-2">
+            <button type="button" onClick={() => buka("masuk")} className="rounded-lg bg-orange-600 px-3 py-2 text-sm font-medium text-white hover:bg-orange-700">
+              Item masuk
+            </button>
+            <button type="button" onClick={() => buka("keluar")} className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-900 hover:bg-gray-50">
+              Item keluar
+            </button>
+          </div>
+        )}
       </div>
 
       <p className="mb-4 text-sm font-semibold text-gray-900">
@@ -401,7 +409,7 @@ export default function PersediaanPage() {
       {error && <p className="mb-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
       {info && <p className="mb-4 text-sm text-green-700">{info}</p>}
 
-      {jenis && (
+      {bolehCatat && jenis && (
         <form
           ref={formRef}
           onSubmit={(e) => {
@@ -561,22 +569,30 @@ export default function PersediaanPage() {
                   <tr key={item.id} className="border-t border-gray-100">
                     <td className="px-4 py-3 text-gray-700">{item.kode_sku ?? "-"}</td>
                     <td className="px-4 py-3 font-medium text-gray-900">
-                      <button type="button" onClick={() => bukaBarang(item)} className="text-left text-merek-biru-tua hover:underline">
-                        {item.nama}
-                      </button>
+                      {bolehCatat ? (
+                        <button type="button" onClick={() => bukaBarang(item)} className="text-left text-merek-biru-tua hover:underline">
+                          {item.nama}
+                        </button>
+                      ) : (
+                        item.nama
+                      )}
                     </td>
                     <td className="px-4 py-3 text-gray-700">
                       {banyak ? (
                         <div className="flex flex-col items-start gap-1">
                           {units.map((unit) => (
-                            <button
-                              key={unit.satuan}
-                              type="button"
-                              onClick={() => bukaBarang(item, unit.satuan)}
-                              className="h-6 text-left leading-6 text-merek-biru-tua hover:underline"
-                            >
-                              {unit.satuan}
-                            </button>
+                            bolehCatat ? (
+                              <button
+                                key={unit.satuan}
+                                type="button"
+                                onClick={() => bukaBarang(item, unit.satuan)}
+                                className="h-6 text-left leading-6 text-merek-biru-tua hover:underline"
+                              >
+                                {unit.satuan}
+                              </button>
+                            ) : (
+                              <span key={unit.satuan} className="h-6 leading-6">{unit.satuan}</span>
+                            )
                           ))}
                         </div>
                       ) : (
@@ -649,11 +665,11 @@ export default function PersediaanPage() {
             return (
               <section
                 key={item.id}
-                role="button"
-                tabIndex={0}
-                onClick={() => bukaUbah(item)}
-                onKeyDown={(e) => { if (e.key === "Enter") bukaUbah(item); }}
-                className="cursor-pointer rounded-xl border border-gray-200 bg-white p-4 hover:bg-gray-50"
+                role={bolehCatat ? "button" : undefined}
+                tabIndex={bolehCatat ? 0 : undefined}
+                onClick={bolehCatat ? () => bukaUbah(item) : undefined}
+                onKeyDown={bolehCatat ? (e) => { if (e.key === "Enter") bukaUbah(item); } : undefined}
+                className={`rounded-xl border border-gray-200 bg-white p-4 ${bolehCatat ? "cursor-pointer hover:bg-gray-50" : ""}`}
               >
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <p className="font-semibold text-gray-900">{item.nomor}</p>
@@ -678,7 +694,7 @@ export default function PersediaanPage() {
           })}
         </div>
       )}
-      {pilihan && (
+      {bolehCatat && pilihan && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4" onClick={() => setPilihan(null)}>
           <form
             onClick={(e) => e.stopPropagation()}
