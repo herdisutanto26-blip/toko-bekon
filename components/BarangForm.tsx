@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { createPortal } from "react-dom";
 import { LembarCetak, TombolCetak } from "@/components/Cetak";
 import InputUang from "@/components/InputUang";
 import { db, rpc, semua } from "@/lib/api";
+import { supabase } from "@/lib/supabase";
 import { formatRp, todayIso } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
 
@@ -87,6 +89,7 @@ export default function BarangForm({
   onTersimpan?: (hasil: { nomor: string; id: string; cetak: boolean; uang?: number }) => void;
   onBatal?: () => void;
 }) {
+  const router = useRouter();
   const { user } = useAuth();
   const jual = mode === "jual";
   const [produk, setProduk] = useState<ProdukRingkas[]>([]);
@@ -108,6 +111,10 @@ export default function BarangForm({
   const [siap, setSiap] = useState(!notaId);
   const [cadangan, setCadangan] = useState<Record<string, number>>({});
   const [menuCetak, setMenuCetak] = useState(false);
+  const [bekonPoId, setBekonPoId] = useState<string | null>(null);
+  const [caraKirim, setCaraKirim] = useState<"diambil" | "dikirim">("diambil");
+  const [namaSupir, setNamaSupir] = useState("");
+  const [penerimaBekon, setPenerimaBekon] = useState("");
 
   useEffect(() => {
     const selesai = () => { delete document.body.dataset.cetak; };
@@ -122,6 +129,57 @@ export default function BarangForm({
     setMenuCetak(false);
     document.body.dataset.cetak = jenis;
     window.print();
+  }
+
+  function cetakPos() {
+    setMenuCetak(false);
+    if (!notaId) {
+      void simpan(true);
+      return;
+    }
+    const q = new URLSearchParams({ cetak: "1" });
+    if (cara === "kasir" && uangBayar > 0) q.set("uang", String(Math.round(uangBayar)));
+    router.push(`/penjualan/${notaId}?${q.toString()}`);
+  }
+
+  useEffect(() => {
+    if (!jual) return;
+    setNamaSupir(localStorage.getItem(`toko-supir:${notaId || "baru"}`) ?? "");
+    if (bekonPoId) return;
+    const simpanan = localStorage.getItem(`toko-cara-kirim:${notaId || "baru"}`);
+    setCaraKirim(simpanan === "dikirim" ? "dikirim" : "diambil");
+  }, [jual, notaId, bekonPoId]);
+
+  useEffect(() => {
+    if (!jual || !bekonPoId) {
+      setPenerimaBekon("");
+      return;
+    }
+    let batal = false;
+    supabase.rpc("kirim_po_toko_bekon", { p_po_id: bekonPoId }).then(({ data }) => {
+      if (batal) return;
+      const baris = (Array.isArray(data) ? data[0] : data) as { cara?: string | null } | null;
+      setCaraKirim(baris?.cara === "diambil" ? "diambil" : baris?.cara === "dikirim" ? "dikirim" : "diambil");
+    });
+    fetch(`/api/tanda-surat?po=${bekonPoId}`)
+      .then((res) => res.json())
+      .then((data: { penerima?: string }) => {
+        if (!batal) setPenerimaBekon(data.penerima?.trim() ?? "");
+      })
+      .catch(() => {
+        if (!batal) setPenerimaBekon("");
+      });
+    return () => { batal = true; };
+  }, [jual, bekonPoId]);
+
+  function simpanSupir(nilai: string) {
+    setNamaSupir(nilai);
+    localStorage.setItem(`toko-supir:${notaId || "baru"}`, nilai);
+  }
+
+  function pilihCaraKirim(nilai: "diambil" | "dikirim") {
+    setCaraKirim(nilai);
+    localStorage.setItem(`toko-cara-kirim:${notaId || "baru"}`, nilai);
   }
 
   useEffect(() => {
@@ -192,7 +250,7 @@ export default function BarangForm({
     }
     db()
       .from("penjualan")
-      .select("nomor_nota,tanggal,pelanggan_id,catatan,diskon,dibayar,grand_total,jatuh_tempo,penjualan_item(produk_id,qty,satuan,konversi,harga_satuan)")
+      .select("nomor_nota,tanggal,pelanggan_id,catatan,diskon,dibayar,grand_total,jatuh_tempo,bekon_po_id,penjualan_item(produk_id,qty,satuan,konversi,harga_satuan)")
       .eq("id", notaId)
       .maybeSingle()
       .then(async ({ data, error: err }) => {
@@ -211,6 +269,7 @@ export default function BarangForm({
           dibayar: number;
           grand_total: number;
           jatuh_tempo: string | null;
+          bekon_po_id: string | null;
           penjualan_item: { produk_id: string; qty: number; satuan: string | null; konversi: number | null; harga_satuan: number }[];
         };
         const { data: pelunasan } = await db()
@@ -236,6 +295,7 @@ export default function BarangForm({
         setTanggal(row.tanggal);
         setPihakId(row.pelanggan_id ?? "");
         setCatatan(row.catatan ?? "");
+        setBekonPoId(row.bekon_po_id ?? null);
         setDiskon(String(Math.round(Number(row.diskon) || 0)));
         setBaris(item.length > 0 ? item.map((barisItem, i) => ({
           key: `awal-${i}`,
@@ -338,9 +398,19 @@ export default function BarangForm({
       const row = data as Record<string, string> | null;
       let hasil = notaId ? nomorNota : row?.[col] ?? "tersimpan";
       if (!notaId && jual && saluran === "kasir" && hasil.startsWith("JL-")) {
-        const nomorKasir = `KSR-${hasil.slice(3)}`;
-        const { error: errNomor } = await db().from("penjualan").update({ nomor_nota: nomorKasir }).eq("id", id);
-        if (errNomor) throw new Error(errNomor.message);
+        let nomorKasir = await nomorKasirBebas(hasil);
+        let gagal = "";
+        for (let coba = 0; coba < 5; coba++) {
+          const { error: errNomor } = await db().from("penjualan").update({ nomor_nota: nomorKasir }).eq("id", id);
+          if (!errNomor) {
+            gagal = "";
+            break;
+          }
+          gagal = errNomor.message;
+          if (!/duplicate|unique|23505/i.test(gagal)) break;
+          nomorKasir = nomorBerikutnya(nomorKasir);
+        }
+        if (gagal) throw new Error(gagal);
         const { data: jurnal } = await db().from("jurnal").select("id,keterangan").ilike("keterangan", `%: ${hasil}`);
         for (const barisJurnal of (jurnal ?? []) as { id: string; keterangan: string | null }[]) {
           if (!barisJurnal.keterangan?.includes(`: ${hasil}`)) continue;
@@ -417,6 +487,25 @@ export default function BarangForm({
               <input type="date" value={tempo} onChange={(e) => setTempo(e.target.value)} className="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2" />
             </label>
           </div>
+        )}
+        {jual && (
+          <label className="text-sm text-gray-600">
+            Barang
+            {bekonPoId ? (
+              <p className="mt-1 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-gray-900">{caraKirim === "dikirim" ? "Dikirim" : "Diambil"}</p>
+            ) : (
+              <select value={caraKirim} onChange={(e) => pilihCaraKirim(e.target.value as "diambil" | "dikirim")} className="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2">
+                <option value="diambil">Diambil</option>
+                <option value="dikirim">Dikirim</option>
+              </select>
+            )}
+          </label>
+        )}
+        {jual && caraKirim === "dikirim" && (
+          <label className="text-sm text-gray-600">
+            Nama supir
+            <input value={namaSupir} onChange={(e) => simpanSupir(e.target.value)} placeholder="Nama supir" className="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2" />
+          </label>
         )}
       </div>
       <div className="space-y-2 mb-4">
@@ -522,6 +611,9 @@ export default function BarangForm({
                   <button type="button" onClick={() => cetakDokumen("surat")} className="block w-full px-3 py-2 text-left text-sm text-gray-900 hover:bg-gray-50">
                     Cetak surat jalan
                   </button>
+                  <button type="button" onClick={cetakPos} className="block w-full px-3 py-2 text-left text-sm text-gray-900 hover:bg-gray-50">
+                    Cetak POS
+                  </button>
                 </div>
               )}
             </div>
@@ -552,9 +644,40 @@ export default function BarangForm({
         diskon={Number(diskon || 0)}
         grand={grand}
         catatan={catatan}
+        pengirim={caraKirim === "dikirim" ? namaSupir.trim() : null}
+        penerima={bekonPoId ? penerimaBekon : (pihak.find((p) => p.id === pihakId)?.nama || "Umum")}
       />
     </div>
   );
+}
+
+function nomorBerikutnya(nomor: string) {
+  const pisah = nomor.lastIndexOf("-");
+  const angka = Number(nomor.slice(pisah + 1)) + 1;
+  return `${nomor.slice(0, pisah)}-${String(angka).padStart(3, "0")}`;
+}
+
+async function nomorKasirBebas(dariJl: string) {
+  const ekor = dariJl.slice(3);
+  const hari = ekor.slice(0, 6);
+  const { data, error } = await db()
+    .from("penjualan")
+    .select("nomor_nota")
+    .or(`nomor_nota.like.JL-${hari}-%,nomor_nota.like.KSR-${hari}-%`);
+  if (error) throw new Error(error.message);
+  const dipakai = new Set((data ?? []).map((row) => (row as { nomor_nota: string }).nomor_nota));
+  let calon = `KSR-${ekor}`;
+  if (!dipakai.has(calon)) return calon;
+  let n = 0;
+  for (const nomor of dipakai) {
+    const angka = Number(nomor.slice(nomor.lastIndexOf("-") + 1));
+    if (angka > n) n = angka;
+  }
+  do {
+    n += 1;
+    calon = `KSR-${hari}-${String(n).padStart(3, "0")}`;
+  } while (dipakai.has(calon));
+  return calon;
 }
 
 function LembarNota({
@@ -568,6 +691,8 @@ function LembarNota({
   diskon,
   grand,
   catatan,
+  pengirim = null,
+  penerima = "",
 }: {
   jual: boolean;
   nomor: string;
@@ -579,6 +704,8 @@ function LembarNota({
   diskon: number;
   grand: number;
   catatan: string;
+  pengirim?: string | null;
+  penerima?: string;
 }) {
   const isi = baris.filter((b) => b.produk_id && Number(b.qty) > 0);
   const barisCetak = isi.map((b) => {
@@ -618,6 +745,8 @@ function LembarNota({
           kelas="lembar-surat"
           tanpaHarga
           total={0}
+          pengirim={pengirim}
+          penerima={penerima}
         />
       )}
     </>

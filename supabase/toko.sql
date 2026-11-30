@@ -199,8 +199,10 @@ declare
   n int;
 begin
   if prefix = 'JL' then
-    select count(*) + 1 into n from toko.penjualan
-      where nomor_nota like prefix || '-' || to_char(current_date, 'YYMMDD') || '-%';
+    select coalesce(max(substring(nomor_nota from '([0-9]+)$')::int), 0) + 1 into n
+      from toko.penjualan
+      where nomor_nota like 'JL-' || to_char(current_date, 'YYMMDD') || '-%'
+         or nomor_nota like 'KSR-' || to_char(current_date, 'YYMMDD') || '-%';
   elsif prefix = 'BL' then
     select count(*) + 1 into n from toko.pembelian
       where nomor_po like prefix || '-' || to_char(current_date, 'YYMMDD') || '-%';

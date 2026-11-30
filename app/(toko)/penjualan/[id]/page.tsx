@@ -152,21 +152,41 @@ function ukurNota() {
   return mm;
 }
 
-async function siapkanKertas(mm: number) {
-  if (!mm || (location.hostname !== "localhost" && location.hostname !== "127.0.0.1")) return;
+async function kirimTinggi(url: string, mm: number, ms: number, loopback: boolean) {
   const batas = new AbortController();
-  const timer = window.setTimeout(() => batas.abort(), 4000);
+  const timer = window.setTimeout(() => batas.abort(), ms);
   try {
-    await fetch("/api/kertas-nota", {
+    const respon = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ mm }),
       signal: batas.signal,
-    });
+      ...(loopback ? { targetAddressSpace: "loopback" } : {}),
+    } as RequestInit);
+    return respon.ok;
   } catch {
-    // Dialog tetap dibuka dengan kertas yang terakhir berhasil dipilih.
+    return false;
   } finally {
     window.clearTimeout(timer);
+  }
+}
+
+async function siapkanKertas(mm: number) {
+  if (!mm) return;
+  let tunggu = 2500;
+  try {
+    const izin = await navigator.permissions.query({ name: "loopback-network" as PermissionName });
+    if (izin.state === "denied") tunggu = 0;
+    else if (izin.state === "prompt") tunggu = 12000;
+  } catch {
+    tunggu = 2500;
+  }
+  if (tunggu > 0) {
+    const lokal = await kirimTinggi("http://127.0.0.1:47321/kertas", mm, tunggu, true);
+    if (lokal) return;
+  }
+  if (location.hostname === "localhost" || location.hostname === "127.0.0.1") {
+    await kirimTinggi("/api/kertas-nota", mm, 4000, false);
   }
 }
 
@@ -270,6 +290,14 @@ export default function NotaJualPage() {
         }
       });
   }, [id]);
+
+  useEffect(() => {
+    if (!nota || !siapCetak) return;
+    const ukur = () => ukurNota();
+    ukur();
+    window.addEventListener("beforeprint", ukur);
+    return () => window.removeEventListener("beforeprint", ukur);
+  }, [nota, siapCetak, profil, kirim, cara, uang]);
 
   useEffect(() => {
     if (!nota || !siapCetak) return;

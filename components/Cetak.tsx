@@ -107,6 +107,8 @@ export function LembarCetak({
   kaki,
   tanpaHarga = false,
   kelas = "lembar-nota",
+  pengirim,
+  penerima,
 }: {
   judul: string;
   nomor: string;
@@ -122,6 +124,8 @@ export function LembarCetak({
   kaki?: string;
   tanpaHarga?: boolean;
   kelas?: string;
+  pengirim?: string | null;
+  penerima?: string;
 }) {
   const [profil, setProfil] = useState<Profil | null>(null);
   useEffect(() => {
@@ -170,9 +174,17 @@ export function LembarCetak({
       {!tanpaHarga && <p className="text-right text-base font-bold">Total {formatRp(total)}</p>}
       {catatan?.trim() && <p className="mt-4 text-sm">Catatan: {catatan.trim()}</p>}
       {tanpaHarga && (
-        <div className="mt-12 grid grid-cols-2 text-sm">
-          <p>Pengirim</p>
-          <p className="text-right">Penerima</p>
+        <div className={`mt-12 grid text-sm ${pengirim == null ? "grid-cols-1" : "grid-cols-2"}`}>
+          {pengirim != null && (
+            <div>
+              <p>Pengirim</p>
+              <p className="mt-2 font-semibold">{pengirim}</p>
+            </div>
+          )}
+          <div className={pengirim == null ? "ml-auto w-40 text-center" : "text-right"}>
+            <p>Penerima</p>
+            {penerima?.trim() && <p className="mt-2 font-semibold">{penerima.trim()}</p>}
+          </div>
         </div>
       )}
       {kaki && <p className="mt-8 text-sm text-gray-700">{kaki}</p>}
