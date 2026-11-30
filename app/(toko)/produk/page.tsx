@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { semua } from "@/lib/api";
+import { bolehLihatHargaBeli, bolehUbahMaster, useAuth } from "@/lib/auth";
 import type { Produk, ProdukKemasan, KategoriProduk, Satuan } from "@/lib/types";
 import ProdukModal from "./ProdukModal";
 
@@ -34,6 +35,9 @@ function kemasanUrut(p: Produk): ProdukKemasan[] {
 }
 
 export default function ProdukPage() {
+  const { user } = useAuth();
+  const bolehUbah = bolehUbahMaster(user);
+  const lihatBeli = bolehLihatHargaBeli(user);
   const [produkList, setProdukList] = useState<BarisProduk[]>([]);
   const [kategoriList, setKategoriList] = useState<KategoriProduk[]>([]);
   const [satuanList, setSatuanList] = useState<Satuan[]>([]);
@@ -110,16 +114,19 @@ export default function ProdukPage() {
   });
 
   function handleTambah() {
+    if (!bolehUbah) return;
     setEditData(null);
     setModalOpen(true);
   }
 
   function handleEdit(p: Produk) {
+    if (!bolehUbah) return;
     setEditData(p);
     setModalOpen(true);
   }
 
   async function handleNonaktif(id: string) {
+    if (!bolehUbah) return;
     if (!confirm("Nonaktifkan produk ini?")) return;
     await supabase.schema("toko").from("produk").update({ aktif: false }).eq("id", id);
     fetchData();
@@ -129,12 +136,14 @@ export default function ProdukPage() {
     <div>
       <div className="mb-4 flex flex-col gap-3 sm:mb-6 sm:flex-row sm:items-center sm:justify-between">
         <h1 className="text-xl font-bold text-gray-900 sm:text-2xl">Produk</h1>
-        <button
-          onClick={handleTambah}
-          className="rounded-lg bg-orange-600 px-4 py-3 text-base font-semibold text-white hover:bg-orange-700 sm:py-2 sm:text-sm"
-        >
-          + Tambah Produk
-        </button>
+        {bolehUbah && (
+          <button
+            onClick={handleTambah}
+            className="rounded-lg bg-orange-600 px-4 py-3 text-base font-semibold text-white hover:bg-orange-700 sm:py-2 sm:text-sm"
+          >
+            + Tambah Produk
+          </button>
+        )}
       </div>
 
       <div className="mb-4 flex flex-col gap-3 sm:flex-row">
@@ -191,32 +200,34 @@ export default function ProdukPage() {
                           const konv = Number(k.konversi) > 0 ? Number(k.konversi) : 1;
                           return (
                             <p key={k.id}>
-                              {k.satuan} · beli {formatRp(Number(p.harga_beli) * konv)} · jual {formatRp(k.harga_jual)}
+                              {k.satuan} · {lihatBeli ? `beli ${formatRp(Number(p.harga_beli) * konv)} · ` : ""}jual {formatRp(k.harga_jual)}
                             </p>
                           );
                         })}
                       </div>
                     ) : (
-                      <p>Beli {formatRp(p.harga_beli)} · jual {formatRp(p.harga_jual)}</p>
+                      <p>{lihatBeli ? `Beli ${formatRp(p.harga_beli)} · ` : ""}jual {formatRp(p.harga_jual)}</p>
                     )}
                   </div>
                   {p.punya_varian && (
                     <p className="mt-2 inline-flex rounded-full bg-blue-100 px-2 py-0.5 text-xs font-semibold text-blue-800">Punya varian</p>
                   )}
-                  <div className="mt-3 flex gap-2">
-                    <button
-                      onClick={() => handleEdit(p)}
-                      className="flex-1 rounded-lg border border-orange-200 bg-orange-50 py-2.5 text-sm font-semibold text-orange-700"
-                    >
-                      Edit
-                    </button>
-                    <button
-                      onClick={() => handleNonaktif(p.id)}
-                      className="flex-1 rounded-lg border border-red-200 bg-red-50 py-2.5 text-sm font-semibold text-red-700"
-                    >
-                      Nonaktif
-                    </button>
-                  </div>
+                  {bolehUbah && (
+                    <div className="mt-3 flex gap-2">
+                      <button
+                        onClick={() => handleEdit(p)}
+                        className="flex-1 rounded-lg border border-orange-200 bg-orange-50 py-2.5 text-sm font-semibold text-orange-700"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        onClick={() => handleNonaktif(p.id)}
+                        className="flex-1 rounded-lg border border-red-200 bg-red-50 py-2.5 text-sm font-semibold text-red-700"
+                      >
+                        Nonaktif
+                      </button>
+                    </div>
+                  )}
                 </article>
               );
             })}
@@ -231,10 +242,10 @@ export default function ProdukPage() {
                   <th className="px-4 py-3 text-left font-semibold text-gray-900">Supplier</th>
                   <th className="px-4 py-3 text-left font-semibold text-gray-900">Kategori</th>
                   <th className="px-4 py-3 text-left font-semibold text-gray-900">Satuan</th>
-                  <th className="px-4 py-3 text-right font-semibold text-gray-900">Harga Beli</th>
+                  {lihatBeli && <th className="px-4 py-3 text-right font-semibold text-gray-900">Harga Beli</th>}
                   <th className="px-4 py-3 text-right font-semibold text-gray-900">Harga Jual</th>
                   <th className="px-4 py-3 text-center font-semibold text-gray-900">Varian</th>
-                  <th className="px-4 py-3 text-right font-semibold text-gray-900">Aksi</th>
+                  {bolehUbah && <th className="px-4 py-3 text-right font-semibold text-gray-900">Aksi</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
@@ -258,22 +269,24 @@ export default function ProdukPage() {
                           ? kemasan.map((k) => k.satuan).join(", ")
                           : (p.satuan as Satuan)?.nama ?? "-"}
                       </td>
-                      <td className="px-4 py-3 text-right font-medium text-gray-900">
-                        {kemasan.length > 1 ? (
-                          <div className="space-y-0.5">
-                            {kemasan.map((k) => {
-                              const konv = Number(k.konversi) > 0 ? Number(k.konversi) : 1;
-                              return (
-                                <div key={k.id}>
-                                  {k.satuan} · {formatRp(Number(p.harga_beli) * konv)}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        ) : (
-                          formatRp(p.harga_beli)
-                        )}
-                      </td>
+                      {lihatBeli && (
+                        <td className="px-4 py-3 text-right font-medium text-gray-900">
+                          {kemasan.length > 1 ? (
+                            <div className="space-y-0.5">
+                              {kemasan.map((k) => {
+                                const konv = Number(k.konversi) > 0 ? Number(k.konversi) : 1;
+                                return (
+                                  <div key={k.id}>
+                                    {k.satuan} · {formatRp(Number(p.harga_beli) * konv)}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            formatRp(p.harga_beli)
+                          )}
+                        </td>
+                      )}
                       <td className="px-4 py-3 text-right font-medium text-gray-900">
                         {kemasan.length > 1 ? (
                           <div className="space-y-0.5">
@@ -294,20 +307,22 @@ export default function ProdukPage() {
                           <span className="text-gray-700">-</span>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-right">
-                        <button
-                          onClick={() => handleEdit(p)}
-                          className="mr-3 text-sm font-semibold text-orange-700 hover:underline"
-                        >
-                          Edit
-                        </button>
-                        <button
-                          onClick={() => handleNonaktif(p.id)}
-                          className="text-sm font-semibold text-red-700 hover:underline"
-                        >
-                          Nonaktif
-                        </button>
-                      </td>
+                      {bolehUbah && (
+                        <td className="px-4 py-3 text-right">
+                          <button
+                            onClick={() => handleEdit(p)}
+                            className="mr-3 text-sm font-semibold text-orange-700 hover:underline"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            onClick={() => handleNonaktif(p.id)}
+                            className="text-sm font-semibold text-red-700 hover:underline"
+                          >
+                            Nonaktif
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
+import { bolehUbahMaster, useAuth } from "@/lib/auth";
 import type { KategoriProduk, Satuan } from "@/lib/types";
 
 const KATEGORI_DEFAULT = [
@@ -26,6 +27,8 @@ const SATUAN_DEFAULT = [
 ];
 
 export default function MasterPage() {
+  const { user } = useAuth();
+  const bolehUbah = bolehUbahMaster(user);
   const [tab, setTab] = useState<"kategori" | "satuan">("kategori");
   const [kategoriList, setKategoriList] = useState<KategoriProduk[]>([]);
   const [satuanList, setSatuanList] = useState<Satuan[]>([]);
@@ -64,7 +67,7 @@ export default function MasterPage() {
 
   // ── KATEGORI ──
   async function simpanKategori() {
-    if (!namaKategori.trim()) return;
+    if (!bolehUbah || !namaKategori.trim()) return;
     const toko = supabase.schema("toko");
     if (editKategori) {
       await toko.from("kategori_produk").update({ nama: namaKategori.trim(), keterangan: ketKategori || null }).eq("id", editKategori.id);
@@ -77,6 +80,7 @@ export default function MasterPage() {
   }
 
   async function hapusKategori(id: string) {
+    if (!bolehUbah) return;
     if (!confirm("Hapus kategori ini?")) return;
     await supabase.schema("toko").from("kategori_produk").delete().eq("id", id);
     flash("Kategori dihapus");
@@ -85,7 +89,7 @@ export default function MasterPage() {
 
   // ── SATUAN ──
   async function simpanSatuan() {
-    if (!namaSatuan.trim()) return;
+    if (!bolehUbah || !namaSatuan.trim()) return;
     const toko = supabase.schema("toko");
     if (editSatuan) {
       await toko.from("satuan").update({ nama: namaSatuan.trim() }).eq("id", editSatuan.id);
@@ -98,6 +102,7 @@ export default function MasterPage() {
   }
 
   async function hapusSatuan(id: string) {
+    if (!bolehUbah) return;
     if (!confirm("Hapus satuan ini?")) return;
     await supabase.schema("toko").from("satuan").delete().eq("id", id);
     flash("Satuan dihapus");
@@ -106,6 +111,7 @@ export default function MasterPage() {
 
   // ── SEED DATA AWAL ──
   async function seedData() {
+    if (!bolehUbah) return;
     if (!confirm("Isi data kategori & satuan standar? Data yang sudah ada tidak akan ditimpa.")) return;
     setSeeding(true);
     const toko = supabase.schema("toko");
@@ -126,13 +132,15 @@ export default function MasterPage() {
     <div>
       <div className="flex items-center justify-between mb-6">
         <h1 className="text-2xl font-bold text-gray-800">Master Data</h1>
-        <button
-          onClick={seedData}
-          disabled={seeding}
-          className="bg-blue-600 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-blue-700 disabled:opacity-50"
-        >
-          {seeding ? "Mengisi..." : "Isi Data Awal"}
-        </button>
+        {bolehUbah && (
+          <button
+            onClick={seedData}
+            disabled={seeding}
+            className="bg-blue-600 text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-blue-700 disabled:opacity-50"
+          >
+            {seeding ? "Mengisi..." : "Isi Data Awal"}
+          </button>
+        )}
       </div>
 
       {msg && (
@@ -161,8 +169,8 @@ export default function MasterPage() {
       {loading ? (
         <p className="text-gray-400 text-sm">Memuat...</p>
       ) : tab === "kategori" ? (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          {/* Form kategori */}
+        <div className={`grid grid-cols-1 gap-6 ${bolehUbah ? "lg:grid-cols-2" : ""}`}>
+          {bolehUbah && (
           <div className="bg-white rounded-xl border border-gray-200 p-5">
             <h2 className="font-semibold text-gray-700 mb-4">
               {editKategori ? "Edit Kategori" : "Tambah Kategori"}
@@ -204,6 +212,7 @@ export default function MasterPage() {
               </div>
             </div>
           </div>
+          )}
 
           {/* List kategori */}
           <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
@@ -220,20 +229,22 @@ export default function MasterPage() {
                       <p className="text-sm font-medium text-gray-800">{k.nama}</p>
                       {k.keterangan && <p className="text-xs text-gray-400">{k.keterangan}</p>}
                     </div>
-                    <div className="flex gap-3 shrink-0">
-                      <button
-                        onClick={() => { setEditKategori(k); setNamaKategori(k.nama); setKetKategori(k.keterangan ?? ""); }}
-                        className="text-xs text-orange-600 hover:underline"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        onClick={() => hapusKategori(k.id)}
-                        className="text-xs text-red-500 hover:underline"
-                      >
-                        Hapus
-                      </button>
-                    </div>
+                    {bolehUbah && (
+                      <div className="flex gap-3 shrink-0">
+                        <button
+                          onClick={() => { setEditKategori(k); setNamaKategori(k.nama); setKetKategori(k.keterangan ?? ""); }}
+                          className="text-xs text-orange-600 hover:underline"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          onClick={() => hapusKategori(k.id)}
+                          className="text-xs text-red-500 hover:underline"
+                        >
+                          Hapus
+                        </button>
+                      </div>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -241,8 +252,8 @@ export default function MasterPage() {
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          {/* Form satuan */}
+        <div className={`grid grid-cols-1 gap-6 ${bolehUbah ? "lg:grid-cols-2" : ""}`}>
+          {bolehUbah && (
           <div className="bg-white rounded-xl border border-gray-200 p-5">
             <h2 className="font-semibold text-gray-700 mb-4">
               {editSatuan ? "Edit Satuan" : "Tambah Satuan"}
@@ -278,6 +289,7 @@ export default function MasterPage() {
               </div>
             </div>
           </div>
+          )}
 
           {/* List satuan */}
           <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
@@ -294,18 +306,22 @@ export default function MasterPage() {
                     className="flex items-center gap-1.5 bg-gray-100 rounded-full px-3 py-1.5"
                   >
                     <span className="text-sm font-medium text-gray-700">{s.nama}</span>
-                    <button
-                      onClick={() => { setEditSatuan(s); setNamaSatuan(s.nama); }}
-                      className="text-orange-500 hover:text-orange-700 text-xs"
-                    >
-                      ✎
-                    </button>
-                    <button
-                      onClick={() => hapusSatuan(s.id)}
-                      className="text-red-400 hover:text-red-600 text-xs leading-none"
-                    >
-                      ×
-                    </button>
+                    {bolehUbah && (
+                      <>
+                        <button
+                          onClick={() => { setEditSatuan(s); setNamaSatuan(s.nama); }}
+                          className="text-orange-500 hover:text-orange-700 text-xs"
+                        >
+                          ✎
+                        </button>
+                        <button
+                          onClick={() => hapusSatuan(s.id)}
+                          className="text-red-400 hover:text-red-600 text-xs leading-none"
+                        >
+                          ×
+                        </button>
+                      </>
+                    )}
                   </div>
                 ))}
               </div>

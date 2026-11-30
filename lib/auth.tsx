@@ -177,6 +177,14 @@ async function cariLogin(kunci: string, hash: string): Promise<{ data: BarisAkun
   return { data: (byNama.data as BarisAkun | null) ?? null, error: "" };
 }
 
+export function bolehUbahMaster(user: SesiPengguna | null | undefined) {
+  return !!user && user.peran !== "kasir";
+}
+
+export function bolehLihatHargaBeli(user: SesiPengguna | null | undefined) {
+  return !!user && user.peran !== "kasir";
+}
+
 export function boleh(user: SesiPengguna, href: string) {
   if (adalahPeranUji(user.peran)) {
     return href === "/uji" || href.startsWith("/uji/");

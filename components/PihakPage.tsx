@@ -2,10 +2,13 @@
 
 import { useEffect, useState } from "react";
 import { db, semua } from "@/lib/api";
+import { bolehUbahMaster, useAuth } from "@/lib/auth";
 
 type Row = { id: string; nama: string; telepon: string | null; alamat: string | null };
 
 export default function PihakPage({ jenis }: { jenis: "pelanggan" | "supplier" }) {
+  const { user } = useAuth();
+  const bolehUbah = bolehUbahMaster(user);
   const judul = jenis === "pelanggan" ? "Pelanggan" : "Supplier";
   const [rows, setRows] = useState<Row[]>([]);
   const [cari, setCari] = useState("");
@@ -37,7 +40,7 @@ export default function PihakPage({ jenis }: { jenis: "pelanggan" | "supplier" }
     : rows;
 
   async function simpan() {
-    if (!nama.trim()) return;
+    if (!bolehUbah || !nama.trim()) return;
     const { error: err } = await db().from(jenis).insert({ nama: nama.trim(), telepon: telepon || null, alamat: alamat || null });
     if (err) {
       setError(err.message);
@@ -53,12 +56,14 @@ export default function PihakPage({ jenis }: { jenis: "pelanggan" | "supplier" }
     <div>
       <h1 className="text-2xl font-bold text-gray-800 mb-6">{judul}</h1>
       {error && <p className="text-sm text-red-600 mb-3">{error}</p>}
-      <div className="bg-white border border-gray-200 rounded-xl p-5 mb-6 grid grid-cols-1 md:grid-cols-4 gap-3">
-        <input value={nama} onChange={(e) => setNama(e.target.value)} placeholder="Nama" className="border border-gray-300 rounded-lg px-3 py-2 text-sm" />
-        <input value={telepon} onChange={(e) => setTelepon(e.target.value)} placeholder="Telepon" className="border border-gray-300 rounded-lg px-3 py-2 text-sm" />
-        <input value={alamat} onChange={(e) => setAlamat(e.target.value)} placeholder="Alamat" className="border border-gray-300 rounded-lg px-3 py-2 text-sm" />
-        <button onClick={simpan} className="bg-orange-600 text-white rounded-lg text-sm">Simpan</button>
-      </div>
+      {bolehUbah && (
+        <div className="bg-white border border-gray-200 rounded-xl p-5 mb-6 grid grid-cols-1 md:grid-cols-4 gap-3">
+          <input value={nama} onChange={(e) => setNama(e.target.value)} placeholder="Nama" className="border border-gray-300 rounded-lg px-3 py-2 text-sm" />
+          <input value={telepon} onChange={(e) => setTelepon(e.target.value)} placeholder="Telepon" className="border border-gray-300 rounded-lg px-3 py-2 text-sm" />
+          <input value={alamat} onChange={(e) => setAlamat(e.target.value)} placeholder="Alamat" className="border border-gray-300 rounded-lg px-3 py-2 text-sm" />
+          <button onClick={simpan} className="bg-orange-600 text-white rounded-lg text-sm">Simpan</button>
+        </div>
+      )}
       <input
         type="text"
         placeholder="Cari nama, telepon, atau alamat..."

@@ -3,10 +3,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { db, rpc, semua } from "@/lib/api";
 import { muatSusulanBuku, nilaiStokAwal, persediaanBuku } from "@/lib/akuntansi";
-import { useAuth } from "@/lib/auth";
+import { bolehLihatHargaBeli, useAuth } from "@/lib/auth";
 import { formatRp, pesanError, todayIso } from "@/lib/format";
 
-type Kemasan = { satuan: string; konversi: number | null };
+type Kemasan = { satuan: string; konversi: number | null; harga_jual: number | null };
 
 type SatuanPilihan = { satuan: string; konversi: number };
 
@@ -16,6 +16,7 @@ type Barang = {
   kode_sku: string | null;
   stok: number;
   harga_beli: number;
+  harga_jual: number;
   satuan: { nama: string } | { nama: string }[] | null;
   kemasan: Kemasan[] | Kemasan | null;
 };
@@ -92,6 +93,20 @@ function formatJumlah(n: number) {
   return n.toLocaleString("id-ID", { maximumFractionDigits: 3 });
 }
 
+function hargaJualUnit(item: Barang, unit: SatuanPilihan) {
+  const ketemu = daftarKemasan(item.kemasan).find(
+    (kemasan) => kemasan.satuan.trim().toLowerCase() === unit.satuan.trim().toLowerCase()
+  );
+  if (ketemu && ketemu.harga_jual != null && Number.isFinite(Number(ketemu.harga_jual))) {
+    return Number(ketemu.harga_jual);
+  }
+  return (Number(item.harga_jual) || 0) * unit.konversi;
+}
+
+function nilaiJualBarang(item: Barang) {
+  return Number(item.stok) * hargaJualUnit(item, satuanDasar(item));
+}
+
 function labelBarang(item: Barang, satuan: string, banyak: boolean) {
   const dasar = `${item.kode_sku ?? ""} ${item.nama}`.trim();
   return banyak && satuan ? `${dasar} — ${satuan}` : dasar;
@@ -112,6 +127,7 @@ function barisKosong(): BarisForm {
 
 export default function PersediaanPage() {
   const { user } = useAuth();
+  const lihatBeli = bolehLihatHargaBeli(user);
   const [barang, setBarang] = useState<Barang[]>([]);
   const [susulan, setSusulan] = useState(0);
   const [nota, setNota] = useState<Nota[]>([]);
@@ -140,7 +156,7 @@ export default function PersediaanPage() {
     const produk = await semua<Barang>((dari, sampai) =>
       db()
         .from("produk")
-        .select("id,nama,kode_sku,stok,harga_beli,satuan(nama),kemasan:produk_kemasan(satuan,konversi)")
+        .select("id,nama,kode_sku,stok,harga_beli,harga_jual,satuan(nama),kemasan:produk_kemasan(satuan,konversi,harga_jual)")
         .eq("aktif", true)
         .order("nama")
         .range(dari, sampai)
@@ -187,6 +203,7 @@ export default function PersediaanPage() {
 
   const nilaiStok = barang.reduce((s, item) => s + Number(item.stok) * Number(item.harga_beli), 0);
   const nilai = persediaanBuku + (nilaiStok - nilaiStokAwal) + susulan;
+  const totalJual = barang.reduce((s, item) => s + nilaiJualBarang(item), 0);
 
   function bukaBarang(item: Barang, satuan?: string) {
     setPilihan(item);
@@ -345,8 +362,10 @@ export default function PersediaanPage() {
           baris: isi,
         });
       setInfo(ubahId
-        ? `${nomor} diperbarui. Stok dan nilai persediaan mengikuti perubahan itu.`
-        : `${nomor} tersimpan. Nilai persediaan di neraca mengikuti stok yang baru.`);
+        ? `${nomor} diperbarui. Stok${lihatBeli ? " dan nilai persediaan" : ""} mengikuti perubahan itu.`
+        : lihatBeli
+          ? `${nomor} tersimpan. Nilai persediaan di neraca mengikuti stok yang baru.`
+          : `${nomor} tersimpan. Stok mengikuti perubahan itu.`);
       setJenis(null);
       setUbahId("");
       await muat();
@@ -363,7 +382,7 @@ export default function PersediaanPage() {
         <div>
           <h1 className="text-2xl font-bold text-gray-800">Persediaan</h1>
           <p className="mt-1 max-w-2xl text-sm text-gray-600">
-            Stok gudang dan penyesuaian cek fisik. Klik nama barang untuk menyesuaikan stok barang itu. Barang yang punya lebih dari satu satuan, misalnya sak dan kg, menampilkan semuanya. Klik satuannya untuk memakai satuan itu. Item masuk menambah stok, item keluar mengurangi stok. Nilai persediaan di halaman ini sama dengan baris Persediaan di Neraca.
+            Stok gudang dan penyesuaian cek fisik. Klik nama barang untuk menyesuaikan stok barang itu. Barang yang punya lebih dari satu satuan, misalnya sak dan kg, menampilkan semuanya. Klik satuannya untuk memakai satuan itu. Item masuk menambah stok, item keluar mengurangi stok.{lihatBeli ? " Nilai persediaan di halaman ini sama dengan baris Persediaan di Neraca." : ""}
           </p>
         </div>
         <div className="flex gap-2">
@@ -376,7 +395,9 @@ export default function PersediaanPage() {
         </div>
       </div>
 
-      <p className="mb-4 text-sm font-semibold text-gray-900">Nilai persediaan {formatRp(nilai)}</p>
+      <p className="mb-4 text-sm font-semibold text-gray-900">
+        {lihatBeli ? `Nilai persediaan ${formatRp(nilai)}` : `Nilai jual ${formatRp(totalJual)}`}
+      </p>
       {error && <p className="mb-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
       {info && <p className="mb-4 text-sm text-green-700">{info}</p>}
 
@@ -421,7 +442,8 @@ export default function PersediaanPage() {
                 return daftar.map((unit) => ({ produk, unit, banyak: pilihanUnit.length > 1 }));
               }).slice(0, 16);
               const jumlah = Number(row.qty);
-              const rupiah = item && Number.isFinite(jumlah) ? qtyKeStok(jumlah, konversiAngka(row.konversi)) * Number(item.harga_beli) : 0;
+              const qtyStokBaris = item && Number.isFinite(jumlah) ? qtyKeStok(jumlah, konversiAngka(row.konversi)) : 0;
+              const rupiah = qtyStokBaris * (lihatBeli ? Number(item?.harga_beli) : item ? hargaJualUnit(item, satuanDasar(item)) : 0);
               return (
                 <div key={row.kunci} className="grid gap-2 sm:grid-cols-[1fr_11rem_8rem_9rem_auto]">
                   <div>
@@ -518,15 +540,17 @@ export default function PersediaanPage() {
         <p className="text-sm text-gray-500">Memuat...</p>
       ) : (
         <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white">
-          <table className="w-full min-w-[40rem] text-sm">
+          <table className="w-full min-w-[56rem] text-sm">
             <thead className="bg-gray-50 text-left text-xs uppercase tracking-wider text-gray-500">
               <tr>
                 <th className="px-4 py-3">SKU</th>
                 <th className="px-4 py-3">Nama</th>
                 <th className="px-4 py-3">Satuan</th>
                 <th className="px-4 py-3 text-right">Stok</th>
-                <th className="px-4 py-3 text-right">Harga beli</th>
-                <th className="px-4 py-3 text-right">Nilai</th>
+                {lihatBeli && <th className="px-4 py-3 text-right">Harga beli</th>}
+                {lihatBeli && <th className="px-4 py-3 text-right">Nilai beli</th>}
+                <th className="px-4 py-3 text-right">Harga jual</th>
+                <th className="px-4 py-3 text-right">Nilai jual</th>
               </tr>
             </thead>
             <tbody>
@@ -570,18 +594,34 @@ export default function PersediaanPage() {
                         Number(item.stok)
                       )}
                     </td>
+                    {lihatBeli && (
+                      <td className="px-4 py-3 text-right">
+                        {banyak ? (
+                          <div className="flex flex-col gap-1">
+                            {units.map((unit) => (
+                              <span key={unit.satuan} className="h-6 leading-6">{formatRp(Number(item.harga_beli) * unit.konversi)}</span>
+                            ))}
+                          </div>
+                        ) : (
+                          formatRp(Number(item.harga_beli))
+                        )}
+                      </td>
+                    )}
+                    {lihatBeli && (
+                      <td className="px-4 py-3 text-right align-middle">{formatRp(Number(item.stok) * Number(item.harga_beli))}</td>
+                    )}
                     <td className="px-4 py-3 text-right">
                       {banyak ? (
                         <div className="flex flex-col gap-1">
                           {units.map((unit) => (
-                            <span key={unit.satuan} className="h-6 leading-6">{formatRp(Number(item.harga_beli) * unit.konversi)}</span>
+                            <span key={unit.satuan} className="h-6 leading-6">{formatRp(hargaJualUnit(item, unit))}</span>
                           ))}
                         </div>
                       ) : (
-                        formatRp(Number(item.harga_beli))
+                        formatRp(hargaJualUnit(item, units[0] ?? satuanDasar(item)))
                       )}
                     </td>
-                    <td className="px-4 py-3 text-right align-middle">{formatRp(Number(item.stok) * Number(item.harga_beli))}</td>
+                    <td className="px-4 py-3 text-right align-middle">{formatRp(nilaiJualBarang(item))}</td>
                   </tr>
                 );
               })}
@@ -600,7 +640,12 @@ export default function PersediaanPage() {
         <div className="max-w-3xl space-y-3">
           {nota.map((item) => {
             const rinci = daftarItem(item.penyesuaian_stok_item);
-            const total = rinci.reduce((s, baris) => s + Number(baris.nilai), 0);
+            const nilaiBaris = (baris: ItemNota) => {
+              if (lihatBeli) return Number(baris.nilai);
+              const itemBarang = barang.find((row) => row.id === baris.produk_id);
+              return itemBarang ? Number(baris.qty) * hargaJualUnit(itemBarang, satuanDasar(itemBarang)) : 0;
+            };
+            const total = rinci.reduce((s, baris) => s + nilaiBaris(baris), 0);
             return (
               <section
                 key={item.id}
@@ -622,12 +667,12 @@ export default function PersediaanPage() {
                     const qtyTampil = unit ? stokKeSatuan(Number(baris.qty), unit.konversi) : Number(baris.qty);
                     return (
                       <li key={`${item.id}-${index}`}>
-                        {namaProduk(baris.produk)} · {formatJumlah(qtyTampil)}{unit?.satuan ? ` ${unit.satuan}` : ""} · {formatRp(Number(baris.nilai))}
+                        {namaProduk(baris.produk)} · {formatJumlah(qtyTampil)}{unit?.satuan ? ` ${unit.satuan}` : ""} · {formatRp(nilaiBaris(baris))}
                       </li>
                     );
                   })}
                 </ul>
-                <p className="mt-2 text-sm font-semibold text-gray-900">{item.jenis === "masuk" ? "Nilai masuk" : "Nilai keluar"} {formatRp(total)}</p>
+                <p className="mt-2 text-sm font-semibold text-gray-900">{lihatBeli ? (item.jenis === "masuk" ? "Nilai masuk" : "Nilai keluar") : (item.jenis === "masuk" ? "Nilai jual masuk" : "Nilai jual keluar")} {formatRp(total)}</p>
               </section>
             );
           })}
@@ -647,7 +692,7 @@ export default function PersediaanPage() {
             <p className="mt-1 text-sm text-gray-500">
               {pilihan.kode_sku || "Tanpa SKU"} · {satuanPilihan.length > 0
                 ? satuanPilihan.map((unit) => `${formatJumlah(stokKeSatuan(stokSekarang, unit.konversi))} ${unit.satuan}`).join(" · ")
-                : `stok ${stokSekarang}`} · {formatRp(Number(pilihan.harga_beli) * unitPopup.konversi)}/{unitPopup.satuan || "satuan"}
+                : `stok ${stokSekarang}`} · {formatRp(lihatBeli ? Number(pilihan.harga_beli) * unitPopup.konversi : hargaJualUnit(pilihan, unitPopup))}/{unitPopup.satuan || "satuan"}
             </p>
             {satuanPilihan.length > 1 && (
               <div className="mt-4 flex flex-wrap gap-2">
@@ -704,7 +749,7 @@ export default function PersediaanPage() {
               <p className={stokSesudah < 0 ? "font-semibold text-red-600" : "font-semibold"}>
                 Stok sesudah {arah === "masuk" ? "masuk" : "keluar"} {formatJumlah(Number.isFinite(qtyAngka) ? stokSesudahSatuan : stokSekarangSatuan)} {unitPopup.satuan}
               </p>
-              <p>Nilai perubahan {formatRp(qtyStok * Number(pilihan.harga_beli))}</p>
+              <p>{lihatBeli ? "Nilai perubahan" : "Nilai jual"} {formatRp(qtyStok * (lihatBeli ? Number(pilihan.harga_beli) : hargaJualUnit(pilihan, satuanDasar(pilihan))))}</p>
             </div>
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
               <label className="text-sm text-gray-700">

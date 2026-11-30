@@ -24,11 +24,14 @@ export const menuToko: GrupMenu[] = [
     ],
   },
   {
+    group: "Persediaan",
+    items: [{ href: "/persediaan", label: "Persediaan" }],
+  },
+  {
     group: "Akuntansi",
     items: [
       { href: "/piutang", label: "Piutang" },
       { href: "/hutang", label: "Hutang" },
-      { href: "/persediaan", label: "Persediaan" },
       { href: "/akuntansi/akun-perkiraan", label: "Akun Perkiraan" },
       { href: "/akuntansi/jurnal", label: "Jurnal" },
       { href: "/akuntansi/buku-besar", label: "Buku Besar" },
