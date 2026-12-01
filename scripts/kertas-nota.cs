@@ -12,8 +12,8 @@ class KertasNota {
   const int DM_PAPERSIZE = 0x2;
   const int DM_PAPERLENGTH = 0x4;
   const int DM_PAPERWIDTH = 0x8;
-  const int LebarSeperseribuMm = 72000;
-  const short LebarPersepuluhMm = 720;
+  const int LebarSeperseribuMm = 80000;
+  const short LebarPersepuluhMm = 800;
 
   [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
   struct PRINTER_DEFAULTS {
@@ -57,7 +57,7 @@ class KertasNota {
   [DllImport("winspool.drv", CharSet = CharSet.Unicode, SetLastError = true)]
   static extern bool SetForm(IntPtr hPrinter, string name, int level, ref FORM_INFO_1 form);
 
-  static readonly int[] Tinggi = { 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200, 210, 297 };
+  static readonly int[] Tinggi = { 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200, 210, 297 };
 
   static short JenisLama(int mm) {
     if (mm == 210) return 145;
@@ -118,10 +118,10 @@ class KertasNota {
   }
 
   static bool Pastikan(IntPtr handle, string printer, int mm) {
-    if (Cari(BacaPrinter(printer), mm) != null) return true;
     IntPtr nama = Marshal.StringToHGlobalUni(NamaKertas(mm));
     try {
       FORM_INFO_1 form = Bentuk(mm, nama);
+      if (Cari(BacaPrinter(printer), mm) != null && SetForm(handle, NamaKertas(mm), 1, ref form)) return true;
       if (AddForm(handle, 1, ref form)) return true;
       int salah = Marshal.GetLastWin32Error();
       if ((salah == 80 || salah == 183) && SetForm(handle, NamaKertas(mm), 1, ref form)) return true;
@@ -286,7 +286,7 @@ class KertasNota {
             return;
           }
           if (konteks.Request.HttpMethod == "GET") {
-            Balas(konteks, 200, "{\"ok\":true}");
+            Balas(konteks, 200, "{\"ok\":true,\"lebar\":80}");
             return;
           }
           if (konteks.Request.HttpMethod != "POST") {
