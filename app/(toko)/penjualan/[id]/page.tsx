@@ -175,32 +175,40 @@ async function kirimTinggi(url: string, mm: number, ms: number, loopback: boolea
 
 async function siapkanKertas(mm: number) {
   if (!mm) return false;
-  let tunggu = 2500;
-  try {
-    const izin = await navigator.permissions.query({ name: "loopback-network" as PermissionName });
-    if (izin.state === "denied") tunggu = 0;
-    else if (izin.state === "prompt") tunggu = 12000;
-  } catch {
-    tunggu = 2500;
+  let tunggu = 4000;
+  for (const nama of ["local-network-access", "loopback-network"]) {
+    try {
+      const izin = await navigator.permissions.query({ name: nama as PermissionName });
+      if (izin.state === "prompt") tunggu = 12000;
+      if (izin.state === "granted") tunggu = 2500;
+      break;
+    } catch {
+      // Chrome memakai nama izin yang berbeda; sambungan tetap dicoba.
+    }
   }
-  if (tunggu > 0) {
-    const lokal = await kirimTinggi("http://127.0.0.1:47321/kertas", mm, tunggu, true);
-    if (lokal) return true;
-  }
+  const lokal = await kirimTinggi("http://127.0.0.1:47321/kertas", mm, tunggu, true);
+  if (lokal) return true;
   if (location.hostname === "localhost" || location.hostname === "127.0.0.1") {
     return kirimTinggi("/api/kertas-nota", mm, 4000, false);
   }
   return false;
 }
 
+function pesanKertas(teks: string) {
+  const pesan = document.getElementById("pesan-kertas-nota");
+  if (pesan) pesan.textContent = teks;
+}
+
 async function cetakNota() {
-  let mm = ukurNota();
+  const mm = ukurNota();
+  pesanKertas("Menghubungkan ke printer...");
   const ok = await siapkanKertas(mm);
-  if (!ok && mm < 80) {
-    mm = 80;
-    tulisTinggiKertas(mm);
-    await siapkanKertas(mm);
-  }
+  tulisTinggiKertas(mm);
+  pesanKertas(
+    ok
+      ? `Kertas Nota ${mm} sudah dipilih. Di dialog, Ukuran kertas harus Nota ${mm}.`
+      : `Program printer belum tersambung. Di dialog, ubah Ukuran kertas menjadi Nota ${mm}, Margin menjadi None, lalu cetak.`
+  );
   window.print();
 }
 
@@ -363,6 +371,7 @@ export default function NotaJualPage() {
       <button onClick={cetakNota} className="no-print mb-1 bg-orange-600 text-white px-4 py-2 rounded-lg text-sm">
         Cetak nota
       </button>
+      <p id="pesan-kertas-nota" className="no-print mb-1 text-xs text-gray-700" />
       <p className="no-print mb-4 text-xs text-gray-500">Kertas printer POS 80 mm. Alamat, telepon, dan teks bawah diisi di menu Data toko.</p>
       <div className="nota-pos mx-auto w-[72mm] max-w-full bg-white border border-gray-200 p-3 font-mono text-[11px] leading-snug">
         <div className="mb-1 flex justify-center">
