@@ -1,7 +1,7 @@
 /**
  * Struk thermal sebagai gambar (gaya sama dengan nota layar: huruf Arial, logo di samping nama).
  * Lebar = lebar kepala printer penuh (80 mm → 576 titik, 58 mm → 384 titik), tinggi = pas isi.
- * Dicetak lewat dialog Chrome (tanpa program lokal).
+ * Dipakai program cetak di PC kasir (ESC/POS raster) dan cadangan dialog Chrome.
  */
 import { LOGO_BIRU, LOGO_H, LOGO_ORANYE, LOGO_W } from "@/lib/logo";
 import type { IsiNotaEscpos } from "@/lib/escpos-nota";
@@ -224,4 +224,46 @@ export function gambarStruk(isi: IsiNotaEscpos): HTMLCanvasElement | null {
   }
   ctx.putImageData(px, 0, 0);
   return kanvas;
+}
+
+/**
+ * ESC/POS: struk sebagai raster selebar kepala printer, lalu dorong kertas
+ * secukupnya sampai tulisan terakhir lewat gerigi sobek (tanpa sisa panjang).
+ */
+export function escposStrukGambar(isi: IsiNotaEscpos, dorongMm = 12): Uint8Array | null {
+  const kanvas = gambarStruk(isi);
+  if (!kanvas) return null;
+  const ctx = kanvas.getContext("2d");
+  if (!ctx) return null;
+  const w = kanvas.width;
+  const h = kanvas.height;
+  const d = ctx.getImageData(0, 0, w, h).data;
+  const bw = w / 8;
+  const out: number[] = [0x1b, 0x40, 0x1b, 0x61, 0x00];
+
+  // Pita 96 baris: printer murah sering kacau kalau satu gambar terlalu tinggi.
+  const PITA = 96;
+  for (let y0 = 0; y0 < h; y0 += PITA) {
+    const tinggi = Math.min(PITA, h - y0);
+    out.push(0x1d, 0x76, 0x30, 0x00, bw & 0xff, bw >> 8, tinggi & 0xff, tinggi >> 8);
+    for (let y = y0; y < y0 + tinggi; y++) {
+      for (let bx = 0; bx < bw; bx++) {
+        let byte = 0;
+        for (let bit = 0; bit < 8; bit++) {
+          if (d[(y * w + bx * 8 + bit) * 4] === 0) byte |= 0x80 >> bit;
+        }
+        out.push(byte);
+      }
+    }
+  }
+
+  // ESC J n = dorong n titik (8 titik/mm). Lalu potong (diabaikan kalau tanpa pemotong).
+  let sisa = Math.round(Math.max(0, dorongMm) * 8);
+  while (sisa > 0) {
+    const n = Math.min(255, sisa);
+    out.push(0x1b, 0x4a, n);
+    sisa -= n;
+  }
+  out.push(0x1d, 0x56, 0x01);
+  return Uint8Array.from(out);
 }

@@ -8,7 +8,11 @@ import { useSetelanPos } from "@/components/SetelanPos";
 import { db } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { labelProyek, sisaTagihan } from "@/lib/format";
-import { FORM_KASIR, cetakGambarNota, type IsiNotaEscpos } from "@/lib/escpos-nota";
+import { FORM_KASIR, cetakGambarNota, escposKeBase64, type IsiNotaEscpos } from "@/lib/escpos-nota";
+import { escposStrukGambar } from "@/lib/struk-gambar";
+
+/** Program cetak di PC kasir (cetak-eppos.bat) — jembatan situs → printer. */
+const URL_CETAK = "http://127.0.0.1:47321";
 import { gayaNotaPos, lebarHalamanPos } from "@/lib/pos-cetak";
 import { supabase } from "@/lib/supabase";
 
@@ -83,11 +87,65 @@ function pesanKertas(teks: string) {
   if (pesan) pesan.textContent = teks;
 }
 
-/** Cetak live dari situs — dialog Chrome ke EPPOS (tanpa 127.0.0.1 / bat). */
-function cetakNota(isi: IsiNotaEscpos) {
-  pesanKertas(
-    `Dialog cetak: Tujuan POS-80 · Ukuran kertas "${FORM_KASIR.nama}" · Margin: Tidak ada · Skala: Default. Cukup diatur sekali — Chrome mengingatnya.`,
+async function panggilProgram(path: string, init: RequestInit, ms: number): Promise<Response | null> {
+  const batas = new AbortController();
+  const timer = window.setTimeout(() => batas.abort(), ms);
+  try {
+    return await fetch(`${URL_CETAK}${path}`, {
+      ...init,
+      signal: batas.signal,
+      mode: "cors",
+      cache: "no-store",
+      ...({ targetAddressSpace: "loopback" } as RequestInit),
+    });
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+/** True bila program cetak di PC kasir sedang jalan. */
+async function programSiap(ms = 1200): Promise<boolean> {
+  const r = await panggilProgram("/status", { method: "GET" }, ms);
+  if (!r?.ok) return false;
+  const json = (await r.json().catch(() => null)) as { cetak?: boolean } | null;
+  return json?.cetak === true;
+}
+
+/** Kirim struk langsung ke printer lewat program PC: pas lebar, berhenti di tulisan terakhir. */
+async function cetakLangsung(isi: IsiNotaEscpos, dorongMm: number): Promise<boolean> {
+  const bytes = escposStrukGambar(isi, dorongMm);
+  if (!bytes) return false;
+  const r = await panggilProgram(
+    "/cetak",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ data: escposKeBase64(bytes) }),
+    },
+    15000,
   );
+  return Boolean(r?.ok);
+}
+
+/**
+ * Cetak nota: kalau program di PC kasir jalan → langsung ke printer (tanpa dialog, pas isi).
+ * Kalau tidak → dialog Chrome (kertas Nota 60, bersambung).
+ */
+async function cetakNota(isi: IsiNotaEscpos, dorongMm: number) {
+  pesanKertas("Mencetak…");
+  if (await programSiap()) {
+    if (await cetakLangsung(isi, dorongMm)) {
+      pesanKertas("Tercetak langsung ke printer.");
+      return;
+    }
+    pesanKertas("Program cetak tidak merespons — memakai dialog cetak.");
+  } else {
+    pesanKertas(
+      `Program cetak belum jalan di PC ini — memakai dialog: POS-80 · Ukuran kertas "${FORM_KASIR.nama}" · Margin: Tidak ada · Skala: Default.`,
+    );
+  }
   const ok = cetakGambarNota(isi);
   if (!ok) pesanKertas("Gagal menyiapkan struk. Muat ulang halaman.");
 }
@@ -252,7 +310,7 @@ export default function NotaJualPage() {
     const q = new URLSearchParams(window.location.search);
     if (q.get("cetak") !== "1") return;
     const timer = window.setTimeout(() => {
-      cetakNota(
+      void cetakNota(
         bangunIsiEscpos(nota, {
           uang,
           kirim,
@@ -261,13 +319,14 @@ export default function NotaJualPage() {
           namaKasir: user?.nama,
           lebar: setelan.lebar,
         }),
+        10 + setelan.marginBawah,
       );
       q.delete("cetak");
       const sisaQuery = q.toString();
       window.history.replaceState(null, "", `${window.location.pathname}${sisaQuery ? `?${sisaQuery}` : ""}`);
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [nota, siapCetak, uang, kirim, profil, cara, user?.nama, setelan.lebar]);
+  }, [nota, siapCetak, uang, kirim, profil, cara, user?.nama, setelan.lebar, setelan.marginBawah]);
 
   if (!nota) return <p className="text-sm text-gray-500">Memuat nota...</p>;
   const retur = nota.retur_penjualan.reduce((s, r) => s + Number(r.total), 0);
@@ -296,16 +355,19 @@ export default function NotaJualPage() {
       <style>{gaya}</style>
       <button
         type="button"
-        onClick={() => cetakNota(isiEscpos)}
+        onClick={() => void cetakNota(isiEscpos, 10 + setelan.marginBawah)}
         className="no-print mb-1 bg-orange-600 text-white px-4 py-2 rounded-lg text-sm"
       >
         Cetak nota
       </button>
       <p id="pesan-kertas-nota" className="no-print mb-1 text-xs text-gray-700" />
       <p className="no-print mb-4 text-xs text-gray-500">
-        Langsung dari situs (tanpa program lokal). Di dialog: <strong>POS-80</strong>, Ukuran kertas{" "}
-        <strong>Nota 60</strong>, Margin <strong>Tidak ada</strong>, Skala <strong>Default</strong> — atur sekali saja,
-        Chrome mengingatnya. Nota panjang otomatis bersambung per 6 cm. Setelan di{" "}
+        Kalau{" "}
+        <a href="/cetak-eppos.bat" download="cetak-eppos.bat" className="text-orange-700 underline">
+          program cetak
+        </a>{" "}
+        sudah dipasang di PC kasir (sekali saja), nota langsung keluar pas tanpa dialog. Kalau belum, memakai dialog
+        Chrome: POS-80, kertas <strong>Nota 60</strong>, Margin <strong>Tidak ada</strong>. Setelan di{" "}
         <Link href="/pengaturan" className="text-orange-700 underline">
           Data toko
         </Link>

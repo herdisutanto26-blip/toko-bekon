@@ -200,8 +200,14 @@ export default function PengaturanTokoPage() {
       <div>
         <h2 className="mb-1 text-xl font-bold text-gray-800">Printer POS</h2>
         <p className="mb-4 text-sm text-gray-600">
-          Cetak dari situs ke EPPOS via dialog Chrome. Pilih printer POS-80, Ukuran kertas &quot;Nota 60&quot;, Margin Tidak
-          ada, Skala Default — sekali saja, Chrome mengingatnya. Setelan di bawah untuk pratinjau layar.
+          Pasang{" "}
+          <a href="/cetak-eppos.bat" download className="text-orange-700 underline">
+            program cetak (cetak-eppos.bat)
+          </a>{" "}
+          sekali di PC kasir: klik dua kali, tunggu tulisan SIAP. Setelah itu tombol Cetak nota langsung ke printer
+          tanpa dialog, panjang kertas pas isi, dan otomatis jalan tiap Windows menyala. Tanpa program, cetak memakai
+          dialog Chrome (kertas Nota 60). Penggeser &quot;Sisa kertas di bawah&quot; mengatur dorongan kertas setelah
+          tulisan terakhir.
         </p>
         <div className="grid gap-6 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
           <div className="space-y-3 rounded-xl border border-gray-200 bg-white p-4">
