@@ -9,10 +9,10 @@ npm install
 npm run dev
 ```
 
-## Cetak standar POS-80 (EPPOS)
+## Cetak EPPOS POS-80 (live, tanpa program lokal)
 
-Dialog Chrome (gambar + Margin Default + kertas 80×210) sering kepotong / kosong. Cara standar thermal:
+1. Klik **Cetak nota**
+2. Di dialog Chrome: printer **POS-80**, kertas **ZPrinter Paper (80×210)**, Margin **Tidak ada**, Skala **100%**
+3. Cetak
 
-1. Di PC kasir unduh [cetak-eppos.bat](https://toko-bekon.vercel.app/cetak-eppos.bat), klik dua kali.
-2. Tunggu tulisan **SIAP** (file dipasang ke Startup Windows).
-3. Klik **Cetak nota** — struk keluar langsung (ESC/POS), tanpa atur margin/kertas.
+Tidak perlu `cetak-eppos.bat` / layanan `127.0.0.1`.

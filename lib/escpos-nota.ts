@@ -132,13 +132,13 @@ export function bangunBarisNota(isi: IsiNotaEscpos): BarisNota[] {
   return out;
 }
 
-/** Gambar PNG struk penuh 80 mm — untuk dialog print Chrome biasa. */
+/** Gambar PNG struk 80 mm (48 kolom penuh). */
 export function bangunGambarNota(isi: IsiNotaEscpos): { src: string; tinggiMm: number } | null {
   const baris = bangunBarisNota(isi);
   const colW = LEBAR_TITIK_80MM / COL;
-  const lineH = 20;
-  const padY = 6;
-  const tinggiPx = padY * 2 + baris.length * lineH + 8;
+  const lineH = 19;
+  const padY = 4;
+  const tinggiPx = padY * 2 + baris.length * lineH + 6;
 
   const canvas = document.createElement("canvas");
   canvas.width = LEBAR_TITIK_80MM;
@@ -163,22 +163,22 @@ export function bangunGambarNota(isi: IsiNotaEscpos): { src: string; tinggiMm: n
     y += lineH;
   }
 
-  // Tinggi kertas = proporsi lebar 80 mm (agar @page tidak jadi A4)
   const tinggiMm = Math.max(40, Math.round((canvas.height / LEBAR_TITIK_80MM) * 80 * 10) / 10);
   return { src: canvas.toDataURL("image/png"), tinggiMm };
 }
 
 /**
- * Cadangan dialog Chrome untuk kertas ZPrinter 80x210.
- * Margin Default di driver memotong tepi — isi dipad 4 mm kiri/kanan.
+ * Cetak live via dialog Chrome — cocok driver EPPOS ZPrinter Paper 80×210 mm.
+ * Tanpa layanan lokal / 127.0.0.1.
  */
 export function cetakGambarNota(isi: IsiNotaEscpos) {
   const gambar = bangunGambarNota(isi);
   if (!gambar) return false;
   const { src } = gambar;
-  // Cocok dengan form driver EPPOS: ZPrinter Paper (80 x 210mm)
-  const halamanW = 80;
-  const halamanH = 210;
+
+  // Form kertas di Windows: ZPrinter Paper (80 x 210mm)
+  const W = 80;
+  const H = 210;
 
   const lama = document.getElementById("iframe-cetak-nota");
   if (lama) lama.remove();
@@ -186,7 +186,7 @@ export function cetakGambarNota(isi: IsiNotaEscpos) {
   const iframe = document.createElement("iframe");
   iframe.id = "iframe-cetak-nota";
   iframe.setAttribute("aria-hidden", "true");
-  iframe.style.cssText = `position:fixed;left:0;top:0;width:${halamanW}mm;height:${halamanH}mm;border:0;opacity:0;pointer-events:none;z-index:-1;`;
+  iframe.style.cssText = `position:fixed;left:0;top:0;width:${W}mm;height:${H}mm;border:0;opacity:0;pointer-events:none;z-index:-1;`;
   document.body.appendChild(iframe);
 
   const dok = iframe.contentDocument;
@@ -196,34 +196,37 @@ export function cetakGambarNota(isi: IsiNotaEscpos) {
     return false;
   }
 
+  // Isi hampir penuh 80 mm; padding kiri sedikit untuk Margin Default driver.
   dok.open();
   dok.write(`<!DOCTYPE html>
 <html lang="id">
 <head>
 <meta charset="utf-8" />
-<title>Nota</title>
+<title>Nota POS-80</title>
 <style>
-@page { size: ${halamanW}mm ${halamanH}mm; margin: 0; }
-* { margin: 0; padding: 0; box-sizing: border-box; }
+@page { size: ${W}mm ${H}mm; margin: 0 !important; }
 html, body {
-  width: ${halamanW}mm !important;
-  min-height: ${halamanH}mm !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  width: ${W}mm !important;
+  height: ${H}mm !important;
   background: #fff !important;
+  -webkit-print-color-adjust: exact !important;
+  print-color-adjust: exact !important;
 }
-.wrap {
-  padding: 3mm 4mm 3mm 5mm;
-}
-img {
+.struk {
   display: block;
-  width: 71mm !important;
-  max-width: 71mm !important;
+  width: 76mm !important;
+  max-width: 76mm !important;
   height: auto !important;
+  margin: 2mm 2mm 0 2mm !important;
+  padding: 0 !important;
   image-rendering: pixelated;
 }
 </style>
 </head>
 <body>
-<div class="wrap"><img id="struk" src="${src}" width="576" alt="Nota" /></div>
+<img class="struk" id="struk" src="${src}" width="576" alt="Nota" />
 </body>
 </html>`);
   dok.close();
@@ -233,7 +236,7 @@ img {
       win.focus();
       win.print();
     } finally {
-      window.setTimeout(() => iframe.remove(), 2000);
+      window.setTimeout(() => iframe.remove(), 2500);
     }
   };
 
