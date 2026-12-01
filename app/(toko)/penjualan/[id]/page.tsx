@@ -251,6 +251,7 @@ export default function NotaJualPage() {
   const [profil, setProfil] = useState<Profil | null>(null);
   const [cara, setCara] = useState("");
   const [siapCetak, setSiapCetak] = useState(false);
+  const [layananOk, setLayananOk] = useState(false);
   const halaman = lebarHalamanPos(setelan);
   const gaya = gayaNotaPos(setelan);
 
@@ -312,8 +313,6 @@ export default function NotaJualPage() {
         }
       });
   }, [id]);
-
-  const [layananOk, setLayananOk] = useState(false);
 
   useEffect(() => {
     let hidup = true;
