@@ -172,31 +172,61 @@ export function bangunGambarNota(isi: IsiNotaEscpos): { src: string; tinggiMm: n
 }
 
 /** Tinggi form kertas "Nota NN" (80 x NN mm) yang sudah dibuat di driver Windows. */
-export const TINGGI_FORM_NOTA = [60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200, 210, 297];
+/** Kertas tetap untuk kasir: form driver "Nota 60" (80 x 60 mm). Pilih sekali, Chrome mengingatnya. */
+export const FORM_KASIR = { nama: "Nota 60", tinggiMm: 60 };
 
-/** Siapkan halaman cetak: lebar & tinggi (mm) + gambar struk. */
+/** Siapkan struk: gambar + potongan per halaman 60 mm (dipotong di sela baris). */
 export function siapkanStruk(isi: IsiNotaEscpos) {
   const kanvas = gambarStruk(isi);
   if (!kanvas) return null;
   const lebar = isi.lebar === 58 ? 58 : 80;
-  const area = lebar === 58 ? 48 : 72; // lebar kepala cetak
-  const tinggiIsi = (kanvas.height / kanvas.width) * area + 3;
-  const formTinggi = TINGGI_FORM_NOTA.find((t) => t >= tinggiIsi) ?? Math.ceil(tinggiIsi);
-  return { kanvas, lebar, area, formTinggi, namaForm: `Nota ${formTinggi}` };
+  const area = lebar === 58 ? 48 : 72; // lebar kepala cetak (mm)
+  const titikPerMm = kanvas.width / area;
+  const tinggiHalaman = Math.floor(FORM_KASIR.tinggiMm * titikPerMm);
+
+  // Potong di baris piksel yang putih semua, supaya tidak memotong huruf.
+  const ctx = kanvas.getContext("2d");
+  const data = ctx?.getImageData(0, 0, kanvas.width, kanvas.height).data;
+  const putih = (y: number) => {
+    if (!data) return true;
+    const awal = y * kanvas.width * 4;
+    for (let i = awal; i < awal + kanvas.width * 4; i += 4) if (data[i] === 0) return false;
+    return true;
+  };
+  const potongan: { y: number; h: number }[] = [];
+  let y = 0;
+  while (y < kanvas.height) {
+    let akhir = Math.min(kanvas.height, y + tinggiHalaman);
+    if (akhir < kanvas.height) {
+      let cari = akhir;
+      while (cari > akhir - 48 && !putih(cari)) cari--;
+      if (cari > akhir - 48) akhir = cari;
+    }
+    potongan.push({ y, h: akhir - y });
+    y = akhir;
+  }
+  const halaman = potongan.map(({ y: y0, h }) => {
+    const c = document.createElement("canvas");
+    c.width = kanvas.width;
+    c.height = h;
+    c.getContext("2d")?.drawImage(kanvas, 0, y0, kanvas.width, h, 0, 0, kanvas.width, h);
+    return { src: c.toDataURL("image/png"), tinggiMm: h / titikPerMm };
+  });
+  return { kanvas, lebar, area, halaman, namaForm: FORM_KASIR.nama };
 }
 
 /**
- * Cetak live via dialog Chrome — tanpa program lokal.
- * Ukuran halaman (@page) = 80 x tinggi form "Nota NN" terdekat di atas tinggi struk,
- * supaya Chrome tidak mengecilkan isi (penyebab sisi kanan kosong).
+ * Cetak live via dialog Chrome — tanpa program lokal, tanpa ganti setelan tiap nota.
+ * Kertas selalu "Nota 60" (80 x 60 mm). Struk panjang dipecah jadi beberapa halaman 60 mm
+ * yang tercetak bersambung di gulungan, jadi panjang total mengikuti jumlah barang
+ * dan sisa kosong di bawah < 6 cm.
  */
 export function cetakGambarNota(isi: IsiNotaEscpos) {
   const siap = siapkanStruk(isi);
   if (!siap) return false;
-  const { kanvas, lebar, area, formTinggi } = siap;
-  const src = kanvas.toDataURL("image/png");
+  const { lebar, area, halaman } = siap;
   const W = lebar;
-  const H = formTinggi;
+  const H = FORM_KASIR.tinggiMm;
   const tepi = (W - area) / 2;
 
   const lama = document.getElementById("iframe-cetak-nota");
@@ -215,7 +245,13 @@ export function cetakGambarNota(isi: IsiNotaEscpos) {
     return false;
   }
 
-  // Isi hampir penuh 80 mm; padding kiri sedikit untuk Margin Default driver.
+  const isiHalaman = halaman
+    .map(
+      (h) =>
+        `<div class="hal"><img class="struk" src="${h.src}" style="height:${h.tinggiMm.toFixed(3)}mm" alt="" /></div>`,
+    )
+    .join("");
+
   dok.open();
   dok.write(`<!DOCTYPE html>
 <html lang="id">
@@ -228,24 +264,30 @@ html, body {
   margin: 0 !important;
   padding: 0 !important;
   width: ${W}mm !important;
-  height: ${H}mm !important;
   background: #fff !important;
   -webkit-print-color-adjust: exact !important;
   print-color-adjust: exact !important;
 }
+.hal {
+  width: ${W}mm;
+  height: ${H}mm;
+  overflow: hidden;
+  break-after: page;
+  page-break-after: always;
+}
+.hal:last-child { break-after: auto; page-break-after: auto; }
 .struk {
   display: block;
   width: ${area}mm !important;
   max-width: ${area}mm !important;
-  height: auto !important;
-  margin: 1mm ${tepi}mm 0 ${tepi}mm !important;
+  margin: 0 ${tepi}mm !important;
   padding: 0 !important;
   image-rendering: pixelated;
 }
 </style>
 </head>
 <body>
-<img class="struk" id="struk" src="${src}" width="${kanvas.width}" alt="Nota" />
+${isiHalaman}
 </body>
 </html>`);
   dok.close();
@@ -259,10 +301,20 @@ html, body {
     }
   };
 
-  const img = dok.getElementById("struk") as HTMLImageElement | null;
-  if (img && !img.complete) img.onload = jalankan;
-  else if (dok.readyState === "complete") jalankan();
-  else iframe.onload = jalankan;
+  // Tunggu semua potongan gambar termuat sebelum print.
+  const gambar = Array.from(dok.images);
+  let sisa = gambar.filter((g) => !g.complete).length;
+  if (sisa === 0) jalankan();
+  else
+    gambar.forEach((g) => {
+      if (g.complete) return;
+      const selesai = () => {
+        sisa -= 1;
+        if (sisa === 0) jalankan();
+      };
+      g.onload = selesai;
+      g.onerror = selesai;
+    });
 
   return true;
 }

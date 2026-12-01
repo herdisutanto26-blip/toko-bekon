@@ -8,7 +8,7 @@ import { useSetelanPos } from "@/components/SetelanPos";
 import { db } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { labelProyek, sisaTagihan } from "@/lib/format";
-import { cetakGambarNota, siapkanStruk, type IsiNotaEscpos } from "@/lib/escpos-nota";
+import { FORM_KASIR, cetakGambarNota, type IsiNotaEscpos } from "@/lib/escpos-nota";
 import { gayaNotaPos, lebarHalamanPos } from "@/lib/pos-cetak";
 import { supabase } from "@/lib/supabase";
 
@@ -85,9 +85,8 @@ function pesanKertas(teks: string) {
 
 /** Cetak live dari situs — dialog Chrome ke EPPOS (tanpa 127.0.0.1 / bat). */
 function cetakNota(isi: IsiNotaEscpos) {
-  const siap = siapkanStruk(isi);
   pesanKertas(
-    `Di dialog cetak pilih: Tujuan POS-80 · Ukuran kertas "${siap?.namaForm ?? "Nota 210"}" · Margin: Tidak ada · Skala: Default, lalu Cetak.`,
+    `Dialog cetak: Tujuan POS-80 · Ukuran kertas "${FORM_KASIR.nama}" · Margin: Tidak ada · Skala: Default. Cukup diatur sekali — Chrome mengingatnya.`,
   );
   const ok = cetakGambarNota(isi);
   if (!ok) pesanKertas("Gagal menyiapkan struk. Muat ulang halaman.");
@@ -305,8 +304,8 @@ export default function NotaJualPage() {
       <p id="pesan-kertas-nota" className="no-print mb-1 text-xs text-gray-700" />
       <p className="no-print mb-4 text-xs text-gray-500">
         Langsung dari situs (tanpa program lokal). Di dialog: <strong>POS-80</strong>, Ukuran kertas{" "}
-        <strong>Nota NN</strong> sesuai pesan yang muncul setelah klik Cetak nota, Margin <strong>Tidak ada</strong>, Skala{" "}
-        <strong>Default</strong>. Kertas lebih panjang = sisa kosong di bawah; lebih pendek = nota dikecilkan. Setelan di{" "}
+        <strong>Nota 60</strong>, Margin <strong>Tidak ada</strong>, Skala <strong>Default</strong> — atur sekali saja,
+        Chrome mengingatnya. Nota panjang otomatis bersambung per 6 cm. Setelan di{" "}
         <Link href="/pengaturan" className="text-orange-700 underline">
           Data toko
         </Link>
