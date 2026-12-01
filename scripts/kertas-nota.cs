@@ -12,8 +12,8 @@ class KertasNota {
   const int DM_PAPERSIZE = 0x2;
   const int DM_PAPERLENGTH = 0x4;
   const int DM_PAPERWIDTH = 0x8;
-  const int LebarSeperseribuMm = 72000;
-  const short LebarPersepuluhMm = 720;
+  const int LebarSeperseribuMm = 80000;
+  const short LebarPersepuluhMm = 800;
 
   [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
   struct PRINTER_DEFAULTS {

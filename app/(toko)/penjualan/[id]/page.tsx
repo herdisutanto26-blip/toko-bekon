@@ -1,11 +1,14 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { Merek } from "@/components/Merek";
+import { useSetelanPos } from "@/components/SetelanPos";
 import { db } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { labelProyek, sisaTagihan } from "@/lib/format";
+import { gayaNotaPos, tinggiKertasPos, type SetelanPos } from "@/lib/pos-cetak";
 import { supabase } from "@/lib/supabase";
 
 type Nota = {
@@ -74,83 +77,29 @@ function Garis() {
   return <div className="garis-nota my-1.5 border-t border-dashed border-gray-500" />;
 }
 
-const GAYA_NOTA = `
-.nota-pos {
-  width: 72mm !important;
-  max-width: 72mm !important;
-  margin: 0 auto !important;
-  padding: 0 13mm !important;
-  box-sizing: border-box !important;
-  border: none !important;
-  border-radius: 0 !important;
-  box-shadow: none !important;
-  background: #fff !important;
-  color: #000 !important;
-  font-family: Arial, Helvetica, sans-serif !important;
-  font-size: 11.5px !important;
-  font-weight: 400 !important;
-  line-height: 1.15 !important;
-  letter-spacing: 0 !important;
-  -webkit-font-smoothing: none !important;
-  -moz-osx-font-smoothing: unset !important;
-  text-rendering: optimizeSpeed !important;
-  print-color-adjust: exact !important;
-  -webkit-print-color-adjust: exact !important;
-}
-.nota-pos * {
-  color: #000 !important;
-  border-color: #000 !important;
-  font-weight: 400 !important;
-  -webkit-font-smoothing: none !important;
-  text-rendering: optimizeSpeed !important;
-}
-.nota-pos .font-bold,
-.nota-pos .font-bold * {
-  font-weight: 600 !important;
-}
-.nota-pos svg {
-  height: 7mm !important;
-  width: auto !important;
-  filter: brightness(0) !important;
-}
-.nota-pos .flex { gap: 0.6mm !important; }
-.nota-pos .mb-1 { margin-bottom: 0.4mm !important; }
-.nota-pos .mt-1 { margin-top: 0 !important; }
-.nota-pos .garis-nota {
-  margin: 0.6mm 0 !important;
-  border-top: 1px solid #000 !important;
-}
-`.trim();
-
-function tinggiNota(px: number) {
-  const isi = Math.ceil((px * 25.4) / 96) + 4;
-  if (isi > 200) return isi <= 210 ? 210 : 297;
-  return Math.max(60, Math.ceil(isi / 10) * 10);
-}
-
-function tulisTinggiKertas(mm: number) {
+function tulisTinggiKertas(setelan: SetelanPos, mm: number) {
   let slot = document.getElementById("ukuran-kertas-nota");
   if (!slot) {
     slot = document.createElement("style");
     slot.id = "ukuran-kertas-nota";
   }
   document.body.appendChild(slot);
-  slot.textContent = `@media print { @page { size: 72mm ${mm}mm; margin: 0; } }`;
+  slot.textContent = `@media print { @page { size: ${setelan.lebar}mm ${mm}mm; margin: 0; } }`;
 }
 
-function ukurNota() {
+function ukurNota(setelan: SetelanPos) {
   const nota = document.querySelector<HTMLElement>(".nota-pos");
   if (!nota) return 0;
   const salin = nota.cloneNode(true) as HTMLElement;
   salin.classList.remove("nota-pos");
   salin.classList.add("nota-ukur");
   salin.setAttribute("aria-hidden", "true");
-  salin.style.cssText = "position:fixed;left:0;top:0;width:72mm;visibility:hidden;pointer-events:none;";
+  salin.style.cssText = `position:fixed;left:0;top:0;width:${setelan.lebar}mm;visibility:hidden;pointer-events:none;`;
   document.body.appendChild(salin);
   const px = salin.getBoundingClientRect().height;
   salin.remove();
-  const mm = tinggiNota(px);
-  tulisTinggiKertas(mm);
+  const mm = tinggiKertasPos(px, setelan.marginAtas, setelan.marginBawah);
+  tulisTinggiKertas(setelan, mm);
   return mm;
 }
 
@@ -199,11 +148,11 @@ function pesanKertas(teks: string) {
   if (pesan) pesan.textContent = teks;
 }
 
-async function cetakNota() {
-  const mm = ukurNota();
+async function cetakNota(setelan: SetelanPos) {
+  const mm = ukurNota(setelan);
   pesanKertas("Menghubungkan ke printer...");
   const ok = await siapkanKertas(mm);
-  tulisTinggiKertas(mm);
+  tulisTinggiKertas(setelan, mm);
   pesanKertas(
     ok
       ? `Kertas Nota ${mm} sudah dipilih. Di dialog, Ukuran kertas harus Nota ${mm}.`
@@ -215,7 +164,7 @@ async function cetakNota() {
 function Meta({ k, v }: { k: string; v: string }) {
   return (
     <div className="flex gap-1">
-      <span className="w-[18mm] shrink-0 whitespace-nowrap">{k}</span>
+      <span className="meta-kunci shrink-0 whitespace-nowrap">{k}</span>
       <span className="shrink-0">:</span>
       <span className="min-w-0 flex-1 break-words">{v}</span>
     </div>
@@ -241,12 +190,14 @@ function labelBayar(kode: string | null, nama: string | null) {
 export default function NotaJualPage() {
   const { id } = useParams<{ id: string }>();
   const { user } = useAuth();
+  const { setelan } = useSetelanPos();
   const [nota, setNota] = useState<Nota | null>(null);
   const [uang, setUang] = useState<number | null>(null);
   const [kirim, setKirim] = useState<Kirim | null>(null);
   const [profil, setProfil] = useState<Profil | null>(null);
   const [cara, setCara] = useState("");
   const [siapCetak, setSiapCetak] = useState(false);
+  const gaya = gayaNotaPos(setelan);
 
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
@@ -309,24 +260,24 @@ export default function NotaJualPage() {
 
   useEffect(() => {
     if (!nota || !siapCetak) return;
-    const ukur = () => ukurNota();
+    const ukur = () => ukurNota(setelan);
     ukur();
     window.addEventListener("beforeprint", ukur);
     return () => window.removeEventListener("beforeprint", ukur);
-  }, [nota, siapCetak, profil, kirim, cara, uang]);
+  }, [nota, siapCetak, profil, kirim, cara, uang, setelan]);
 
   useEffect(() => {
     if (!nota || !siapCetak) return;
     const q = new URLSearchParams(window.location.search);
     if (q.get("cetak") !== "1") return;
     const timer = window.setTimeout(() => {
-      cetakNota();
+      cetakNota(setelan);
       q.delete("cetak");
       const sisaQuery = q.toString();
       window.history.replaceState(null, "", `${window.location.pathname}${sisaQuery ? `?${sisaQuery}` : ""}`);
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [nota, siapCetak]);
+  }, [nota, siapCetak, setelan]);
 
   if (!nota) return <p className="text-sm text-gray-500">Memuat nota...</p>;
   const retur = nota.retur_penjualan.reduce((s, r) => s + Number(r.total), 0);
@@ -353,7 +304,7 @@ export default function NotaJualPage() {
           html:has(.nota-pos) main,
           html:has(.nota-pos) main > div {
             display: block !important;
-            width: 72mm !important;
+            width: ${setelan.lebar}mm !important;
             height: auto !important;
             min-height: 0 !important;
             max-height: none !important;
@@ -364,16 +315,25 @@ export default function NotaJualPage() {
             background: #fff !important;
             border: 0 !important;
           }
-          ${GAYA_NOTA}
+          ${gaya}
         }
-        ${GAYA_NOTA.replaceAll(".nota-pos", ".nota-ukur")}
+        ${gayaNotaPos(setelan, ".nota-ukur")}
       `}</style>
-      <button onClick={cetakNota} className="no-print mb-1 bg-orange-600 text-white px-4 py-2 rounded-lg text-sm">
+      <button onClick={() => cetakNota(setelan)} className="no-print mb-1 bg-orange-600 text-white px-4 py-2 rounded-lg text-sm">
         Cetak nota
       </button>
       <p id="pesan-kertas-nota" className="no-print mb-1 text-xs text-gray-700" />
-      <p className="no-print mb-4 text-xs text-gray-500">Kertas printer POS 80 mm. Alamat, telepon, dan teks bawah diisi di menu Data toko.</p>
-      <div className="nota-pos mx-auto w-[72mm] max-w-full bg-white border border-gray-200 p-3 font-mono text-[11px] leading-snug">
+      <p className="no-print mb-4 text-xs text-gray-500">
+        Kertas printer POS {setelan.lebar} mm. Margin dan data toko diatur di{" "}
+        <Link href="/pengaturan" className="text-orange-700 underline">
+          Data toko
+        </Link>
+        .
+      </p>
+      <div
+        className="nota-pos mx-auto max-w-full bg-white border border-gray-200 font-mono text-[11px] leading-snug"
+        style={{ width: `${setelan.lebar}mm` }}
+      >
         <div className="mb-1 flex justify-center">
           <Merek logo="h-8 w-auto" nama="text-sm" />
         </div>
