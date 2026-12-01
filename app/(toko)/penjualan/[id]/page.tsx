@@ -100,7 +100,7 @@ const GAYA_NOTA = `
 html[data-lebar-nota="80"] .nota-pos {
   width: 80mm !important;
   max-width: 80mm !important;
-  padding: 1mm 8mm 0 !important;
+  padding: 1mm 4mm 0 6mm !important;
   font-size: 12.5px !important;
   line-height: 1.15 !important;
 }
@@ -204,8 +204,16 @@ async function siapkanKertas(mm: number) {
 }
 
 async function bacaLebar() {
+  let tunggu = 2500;
+  try {
+    const izin = await navigator.permissions.query({ name: "loopback-network" as PermissionName });
+    if (izin.state === "denied") return 72;
+    if (izin.state === "prompt") tunggu = 12000;
+  } catch {
+    tunggu = 2500;
+  }
   const batas = new AbortController();
-  const timer = window.setTimeout(() => batas.abort(), 800);
+  const timer = window.setTimeout(() => batas.abort(), tunggu);
   try {
     const respon = await fetch("http://127.0.0.1:47321/kertas", {
       signal: batas.signal,
