@@ -10,10 +10,11 @@ export type SetelanPos = {
 
 export const SETELAN_POS_BAWAAN: SetelanPos = {
   lebar: 80,
-  marginKiri: 2,
-  marginKanan: 2,
+  // Margin sempit: isi mendekati lebar roll 80 mm (cadangan browser).
+  marginKiri: 1,
+  marginKanan: 1,
   marginAtas: 0.5,
-  marginBawah: 1,
+  marginBawah: 0.5,
 };
 
 const KUNCI = "toko-pos-cetak-v3";
@@ -171,26 +172,25 @@ export function tinggiKertasPos(
   tinggiPx: number,
   marginAtas: number,
   marginBawah: number,
-  lebarHalaman = 80,
+  _lebarHalaman = 80,
 ) {
-  // Buffer kecil (+2) supaya isi tidak terpotong / tidak loncat ke halaman 2.
+  // Tinggi mengikuti isi saja (cadangan browser). Jangan dipaksa = lebar roll,
+  // supaya struk pendek tidak menyisakan kosong besar di bawah.
   const isi = Math.ceil((tinggiPx * 25.4) / 96) + marginAtas + marginBawah + 2;
   if (isi > 200) return isi <= 210 ? 210 : 297;
-  // Tinggi harus >= lebar halaman supaya Chrome/printer tidak memutar jadi landscape.
-  const bulat = Math.max(50, Math.ceil(isi / 5) * 5);
-  return Math.max(lebarHalaman, bulat);
+  return Math.max(50, Math.ceil(isi / 5) * 5);
 }
 
-/** CSS @page portrait: width x height, tinggi selalu >= lebar halaman. */
+/** CSS @page — tinggi dari isi; lebar = roll. */
 export function cssHalamanPos(lebarHalaman: number, tinggi: number) {
-  return `@page { size: ${lebarHalaman}mm ${Math.max(lebarHalaman, tinggi)}mm; margin: 0; }`;
+  return `@page { size: ${lebarHalaman}mm ${Math.max(50, tinggi)}mm; margin: 0; }`;
 }
 
 /** CSS lengkap dokumen cetak/ukur: reset html/body + @page + gaya nota. */
 export function cssDokumenCetak(setelan: SetelanPos, tinggiMm: number) {
   const s = normalisasiSetelanPos(setelan);
   const halaman = lebarHalamanPos(s);
-  const tinggi = Math.max(halaman, tinggiMm);
+  const tinggi = Math.max(50, tinggiMm);
   return `
 html, body {
   margin: 0 !important;
@@ -207,8 +207,7 @@ ${gayaNotaPos(s)}
 /** Dokumen HTML terpisah untuk iframe cetak — tanpa chrome aplikasi. */
 export function htmlCetakIframe(setelan: SetelanPos, isiNotaHtml: string, tinggiMm: number) {
   const s = normalisasiSetelanPos(setelan);
-  const halaman = lebarHalamanPos(s);
-  const tinggi = Math.max(halaman, tinggiMm);
+  const tinggi = Math.max(50, tinggiMm);
   return `<!DOCTYPE html>
 <html lang="id">
 <head>

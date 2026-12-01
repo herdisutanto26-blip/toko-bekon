@@ -261,6 +261,89 @@ class KertasNota {
     return j > i && int.TryParse(json.Substring(i, j - i), out mm);
   }
 
+  static string AmbilString(string json, string kunci) {
+    if (string.IsNullOrEmpty(json)) return null;
+    string cari = "\"" + kunci + "\"";
+    int i = json.IndexOf(cari, StringComparison.Ordinal);
+    if (i < 0) return null;
+    i = json.IndexOf(':', i);
+    if (i < 0) return null;
+    i++;
+    while (i < json.Length && char.IsWhiteSpace(json[i])) i++;
+    if (i >= json.Length || json[i] != '"') return null;
+    i++;
+    var sb = new StringBuilder();
+    while (i < json.Length) {
+      char c = json[i++];
+      if (c == '\\' && i < json.Length) {
+        char n = json[i++];
+        if (n == 'n') sb.Append('\n');
+        else if (n == 'r') sb.Append('\r');
+        else if (n == 't') sb.Append('\t');
+        else sb.Append(n);
+        continue;
+      }
+      if (c == '"') break;
+      sb.Append(c);
+    }
+    return sb.ToString();
+  }
+
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
+  class DOCINFOA {
+    [MarshalAs(UnmanagedType.LPStr)] public string pDocName;
+    [MarshalAs(UnmanagedType.LPStr)] public string pOutputFile;
+    [MarshalAs(UnmanagedType.LPStr)] public string pDataType;
+  }
+
+  [DllImport("winspool.Drv", EntryPoint = "OpenPrinterA", SetLastError = true, CharSet = CharSet.Ansi, ExactSpelling = true, CallingConvention = CallingConvention.StdCall)]
+  static extern bool OpenPrinterA([MarshalAs(UnmanagedType.LPStr)] string szPrinter, out IntPtr hPrinter, IntPtr pd);
+
+  [DllImport("winspool.Drv", EntryPoint = "StartDocPrinterA", SetLastError = true, CharSet = CharSet.Ansi, ExactSpelling = true, CallingConvention = CallingConvention.StdCall)]
+  static extern bool StartDocPrinter(IntPtr hPrinter, int level, [In, MarshalAs(UnmanagedType.LPStruct)] DOCINFOA di);
+
+  [DllImport("winspool.Drv", EntryPoint = "EndDocPrinter", SetLastError = true, ExactSpelling = true, CallingConvention = CallingConvention.StdCall)]
+  static extern bool EndDocPrinter(IntPtr hPrinter);
+
+  [DllImport("winspool.Drv", EntryPoint = "StartPagePrinter", SetLastError = true, ExactSpelling = true, CallingConvention = CallingConvention.StdCall)]
+  static extern bool StartPagePrinter(IntPtr hPrinter);
+
+  [DllImport("winspool.Drv", EntryPoint = "EndPagePrinter", SetLastError = true, ExactSpelling = true, CallingConvention = CallingConvention.StdCall)]
+  static extern bool EndPagePrinter(IntPtr hPrinter);
+
+  [DllImport("winspool.Drv", EntryPoint = "WritePrinter", SetLastError = true, ExactSpelling = true, CallingConvention = CallingConvention.StdCall)]
+  static extern bool WritePrinter(IntPtr hPrinter, IntPtr pBytes, int dwCount, out int dwWritten);
+
+  static bool CetakMentah(string printer, byte[] bytes) {
+    IntPtr hPrinter;
+    if (!OpenPrinterA(printer, out hPrinter, IntPtr.Zero)) return false;
+    var di = new DOCINFOA();
+    di.pDocName = "Toko Bekon Nota";
+    di.pDataType = "RAW";
+    try {
+      if (!StartDocPrinter(hPrinter, 1, di)) return false;
+      try {
+        if (!StartPagePrinter(hPrinter)) return false;
+        try {
+          IntPtr p = Marshal.AllocCoTaskMem(bytes.Length);
+          try {
+            Marshal.Copy(bytes, 0, p, bytes.Length);
+            int written;
+            return WritePrinter(hPrinter, p, bytes.Length, out written) && written == bytes.Length;
+          } finally {
+            Marshal.FreeCoTaskMem(p);
+          }
+        } finally {
+          EndPagePrinter(hPrinter);
+        }
+      } finally {
+        EndDocPrinter(hPrinter);
+      }
+    } finally {
+      ClosePrinter(hPrinter);
+    }
+  }
+
   static void Layanan(string printer) {
     var listener = new HttpListener();
     listener.Prefixes.Add("http://127.0.0.1:47321/");
@@ -270,7 +353,7 @@ class KertasNota {
       Console.WriteLine("port " + ex.ErrorCode);
       return;
     }
-    Console.WriteLine("siap eppos");
+    Console.WriteLine("siap eppos (kertas + cetak mentah)");
     while (listener.IsListening) {
       HttpListenerContext ctx;
       try {
@@ -286,15 +369,43 @@ class KertasNota {
             return;
           }
           if (konteks.Request.HttpMethod == "GET") {
-            Balas(konteks, 200, "{\"ok\":true,\"lebar\":80,\"printer\":\"eppos\"}");
+            Balas(konteks, 200, "{\"ok\":true,\"lebar\":80,\"printer\":\"eppos\",\"cetak\":true}");
             return;
           }
           if (konteks.Request.HttpMethod != "POST") {
             Balas(konteks, 405, "{\"ok\":false}");
             return;
           }
+          string path = konteks.Request.Url.AbsolutePath.TrimEnd('/').ToLowerInvariant();
           string json;
           using (var baca = new StreamReader(konteks.Request.InputStream, Encoding.UTF8)) json = baca.ReadToEnd();
+
+          // POST /cetak { data: base64 } — ESC/POS mentah ke EPPOS
+          string b64 = AmbilString(json, "data");
+          string teks = AmbilString(json, "teks");
+          if (path == "/cetak" || !string.IsNullOrEmpty(b64) || !string.IsNullOrEmpty(teks)) {
+            byte[] bytes = null;
+            if (!string.IsNullOrEmpty(b64)) {
+              try { bytes = Convert.FromBase64String(b64); } catch { }
+            } else if (!string.IsNullOrEmpty(teks)) {
+              byte[] init = new byte[] { 0x1b, 0x40 };
+              byte[] mid = Encoding.GetEncoding(28591).GetBytes(teks);
+              byte[] cut = new byte[] { 0x0a, 0x0a, 0x1d, 0x56, 0x01 };
+              bytes = new byte[init.Length + mid.Length + cut.Length];
+              Buffer.BlockCopy(init, 0, bytes, 0, init.Length);
+              Buffer.BlockCopy(mid, 0, bytes, init.Length, mid.Length);
+              Buffer.BlockCopy(cut, 0, bytes, init.Length + mid.Length, cut.Length);
+            }
+            if (bytes == null || bytes.Length == 0) {
+              Balas(konteks, 400, "{\"ok\":false,\"error\":\"butuh data/teks\"}");
+              return;
+            }
+            bool ok = CetakMentah(printer, bytes);
+            Console.WriteLine(ok ? ("cetak ok " + bytes.Length) : "cetak gagal");
+            Balas(konteks, ok ? 200 : 500, "{\"ok\":" + (ok ? "true" : "false") + "}");
+            return;
+          }
+
           int mm;
           if (!AmbilMm(json, out mm) || !UkuranSah(mm)) {
             Balas(konteks, 400, "{\"ok\":false}");

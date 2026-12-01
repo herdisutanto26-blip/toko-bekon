@@ -8,6 +8,7 @@ import { useSetelanPos } from "@/components/SetelanPos";
 import { db } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { labelProyek, sisaTagihan } from "@/lib/format";
+import { bangunEscposNota, escposKeBase64, type IsiNotaEscpos } from "@/lib/escpos-nota";
 import {
   cssDokumenCetak,
   gayaNotaPos,
@@ -122,27 +123,12 @@ ${nota.outerHTML}
   return tinggiKertasPos(px, setelan.marginAtas, setelan.marginBawah, halaman);
 }
 
-async function kirimTinggi(url: string, mm: number, ms: number, loopback: boolean) {
-  const batas = new AbortController();
-  const timer = window.setTimeout(() => batas.abort(), ms);
-  try {
-    const respon = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mm }),
-      signal: batas.signal,
-      ...(loopback ? { targetAddressSpace: "loopback" } : {}),
-    } as RequestInit);
-    return respon.ok;
-  } catch {
-    return false;
-  } finally {
-    window.clearTimeout(timer);
-  }
+function pesanKertas(teks: string) {
+  const pesan = document.getElementById("pesan-kertas-nota");
+  if (pesan) pesan.textContent = teks;
 }
 
-async function siapkanKertas(mm: number) {
-  if (!mm) return false;
+async function tungguIzinLokal() {
   let tunggu = 4000;
   for (const nama of ["local-network-access", "loopback-network"]) {
     try {
@@ -154,17 +140,30 @@ async function siapkanKertas(mm: number) {
       // Chrome memakai nama izin yang berbeda; sambungan tetap dicoba.
     }
   }
-  const lokal = await kirimTinggi("http://127.0.0.1:47321/kertas", mm, tunggu, true);
-  if (lokal) return true;
-  if (location.hostname === "localhost" || location.hostname === "127.0.0.1") {
-    return kirimTinggi("/api/kertas-nota", mm, 4000, false);
-  }
-  return false;
+  return tunggu;
 }
 
-function pesanKertas(teks: string) {
-  const pesan = document.getElementById("pesan-kertas-nota");
-  if (pesan) pesan.textContent = teks;
+/** Cetak langsung ESC/POS ke layanan lokal di PC kasir (lebar penuh, potong pas isi). */
+async function cetakEscpos(isi: IsiNotaEscpos): Promise<boolean> {
+  const tunggu = await tungguIzinLokal();
+  const batas = new AbortController();
+  const timer = window.setTimeout(() => batas.abort(), tunggu);
+  try {
+    const respon = await fetch("http://127.0.0.1:47321/cetak", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ data: escposKeBase64(bangunEscposNota(isi)) }),
+      signal: batas.signal,
+      ...( { targetAddressSpace: "loopback" } as RequestInit),
+    });
+    if (!respon.ok) return false;
+    const json = (await respon.json().catch(() => null)) as { ok?: boolean } | null;
+    return json?.ok !== false;
+  } catch {
+    return false;
+  } finally {
+    window.clearTimeout(timer);
+  }
 }
 
 function cetakLewatIframe(setelan: SetelanPos, tinggiMm: number) {
@@ -205,15 +204,18 @@ function cetakLewatIframe(setelan: SetelanPos, tinggiMm: number) {
   else iframe.onload = jalankan;
 }
 
-async function cetakNota(setelan: SetelanPos) {
+async function cetakNota(setelan: SetelanPos, isi: IsiNotaEscpos) {
+  pesanKertas("Mencetak langsung ke EPPOS...");
+  const langsung = await cetakEscpos(isi);
+  if (langsung) {
+    pesanKertas("Terkirim ke printer EPPOS (cetak langsung, tanpa dialog).");
+    return;
+  }
+
   const mm = ukurTinggiNota(setelan);
   const halaman = lebarHalamanPos(setelan);
-  pesanKertas("Menghubungkan ke printer EPPOS...");
-  const ok = await siapkanKertas(mm);
   pesanKertas(
-    ok
-      ? `Kertas Nota ${mm} siap. Di dialog Chrome/EPPOS: paper ${halaman} mm (bukan 58 mm), Skala 100%, Margin = None (bukan Default), matikan Header dan footer, jangan Fit to page.`
-      : `Program printer belum tersambung. Di dialog EPPOS/Chrome pilih paper ${halaman} mm (bukan 58 mm), Skala 100%, Margin = None (bukan Default), matikan Header dan footer, matikan Fit to page, lalu cetak.`
+    `Layanan cetak langsung belum jalan. Di PC kasir jalankan: powershell -ExecutionPolicy Bypass -File scripts\\cetak-eppos.ps1 — atau cadangan dialog: paper ${halaman} mm, Margin None, Skala 100%.`,
   );
   cetakLewatIframe(setelan, mm);
 }
@@ -242,6 +244,61 @@ function labelBayar(kode: string | null, nama: string | null) {
   if (kode === "1-1120") return "Transfer BCA";
   if (kode === "1-1130") return "Transfer BSI";
   return nama?.trim() || "";
+}
+
+function bangunIsiEscpos(
+  nota: Nota,
+  ekstra: {
+    uang: number | null;
+    kirim: Kirim | null;
+    profil: Profil | null;
+    cara: string;
+    namaKasir?: string | null;
+  },
+): IsiNotaEscpos {
+  const retur = nota.retur_penjualan.reduce((s, r) => s + Number(r.total), 0);
+  const sisa = sisaTagihan(nota.grand_total, nota.dibayar, retur);
+  const proyek = labelProyek(nota.kode_proyek, nota.nama_pemilik);
+  const telepon = nota.pelanggan?.telepon?.trim();
+  const namaPelanggan = nota.bekon_po_id ? "Bekon" : (nota.pelanggan?.nama ?? "Umum");
+  const kasir = (nota.bekon_po_id ? ekstra.namaKasir : nota.dicatat_oleh)?.trim();
+  const caraBayar = ekstra.uang != null ? "Kasir" : ekstra.cara;
+  const subtotal = Number(nota.total) || nota.penjualan_item.reduce((s, item) => s + Number(item.subtotal), 0);
+  const kirim = ekstra.kirim;
+  return {
+    namaToko: "Toko Bekon",
+    alamat: ekstra.profil?.alamat,
+    telepon: ekstra.profil?.telepon,
+    nomor: nota.nomor_nota,
+    tanggal: `${tanggalPendek(nota.tanggal)} ${jamNota(nota.created_at)}`,
+    kasir: kasir || null,
+    pelanggan: namaPelanggan,
+    hp: telepon || null,
+    proyek: nota.bekon_po_id && proyek ? proyek : null,
+    kirimLabel: kirim?.cara || kirim?.tanggal ? (kirim.cara === "diambil" ? "Diambil" : "Dikirim") : null,
+    kirimNilai: kirim?.cara || kirim?.tanggal ? (kirim.tanggal ? tanggalPanjang(kirim.tanggal) : "-") : null,
+    item: nota.penjualan_item.map((item) => ({
+      nama: item.produk?.nama ?? "-",
+      qty: `${jumlah(item.qty)}${item.satuan ? ` ${item.satuan}` : ""}`,
+      harga: angka(item.harga_satuan),
+      jumlah: angka(item.subtotal),
+    })),
+    brg: jumlah(nota.penjualan_item.length),
+    qty: jumlah(nota.penjualan_item.reduce((s, item) => s + Number(item.qty), 0)),
+    subtotal: subtotal !== Number(nota.grand_total) ? angka(subtotal) : null,
+    diskon: Number(nota.diskon) > 0 ? angka(nota.diskon) : null,
+    retur: retur > 0 ? angka(retur) : null,
+    total: angka(nota.grand_total),
+    bayarLabel: ekstra.uang != null || Number(nota.dibayar) > 0 ? (caraBayar ? `Bayar (${caraBayar})` : "Bayar") : null,
+    bayar: ekstra.uang != null || Number(nota.dibayar) > 0 ? angka(ekstra.uang ?? nota.dibayar) : null,
+    kembali: ekstra.uang != null ? angka(Math.max(0, ekstra.uang - nota.grand_total)) : null,
+    jatuhTempo: nota.jatuh_tempo ? tanggalPendek(nota.jatuh_tempo) : null,
+    sisa: sisa > 0 ? angka(sisa) : null,
+    catatan: nota.catatan,
+    ucapan: (ekstra.profil?.ucapan ?? "Terima kasih telah berbelanja!").trim(),
+    catatanToko: ekstra.profil?.catatan,
+    ig: ekstra.profil?.instagram?.trim() || null,
+  };
 }
 
 export default function NotaJualPage() {
@@ -321,13 +378,19 @@ export default function NotaJualPage() {
     const q = new URLSearchParams(window.location.search);
     if (q.get("cetak") !== "1") return;
     const timer = window.setTimeout(() => {
-      cetakNota(setelan);
+      void cetakNota(setelan, bangunIsiEscpos(nota, {
+        uang,
+        kirim,
+        profil,
+        cara,
+        namaKasir: user?.nama,
+      }));
       q.delete("cetak");
       const sisaQuery = q.toString();
       window.history.replaceState(null, "", `${window.location.pathname}${sisaQuery ? `?${sisaQuery}` : ""}`);
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [nota, siapCetak, setelan]);
+  }, [nota, siapCetak, setelan, uang, kirim, profil, cara, user?.nama]);
 
   if (!nota) return <p className="text-sm text-gray-500">Memuat nota...</p>;
   const retur = nota.retur_penjualan.reduce((s, r) => s + Number(r.total), 0);
@@ -342,18 +405,28 @@ export default function NotaJualPage() {
   const totalQty = jumlah(nota.penjualan_item.reduce((s, item) => s + Number(item.qty), 0));
   const ucapan = (profil?.ucapan ?? "Terima kasih telah berbelanja!").trim();
   const ig = profil?.instagram?.trim();
+  const isiEscpos = bangunIsiEscpos(nota, {
+    uang,
+    kirim,
+    profil,
+    cara,
+    namaKasir: user?.nama,
+  });
 
   return (
     <div>
       <style>{gaya}</style>
-      <button onClick={() => cetakNota(setelan)} className="no-print mb-1 bg-orange-600 text-white px-4 py-2 rounded-lg text-sm">
+      <button
+        onClick={() => void cetakNota(setelan, isiEscpos)}
+        className="no-print mb-1 bg-orange-600 text-white px-4 py-2 rounded-lg text-sm"
+      >
         Cetak nota
       </button>
       <p id="pesan-kertas-nota" className="no-print mb-1 text-xs text-gray-700" />
       <p className="no-print mb-4 text-xs text-gray-500">
-        EPPOS · roll {setelan.lebar} mm · halaman {halaman} mm. Di dialog cetak: paper {halaman} mm
-        (bukan 58 mm), Skala 100%, Margin = None (bukan Default), matikan Header dan footer, tanpa Fit
-        to page. Margin dan data toko di{" "}
+        Cetak langsung ke EPPOS (ESC/POS, lebar penuh). Di PC kasir jalankan sekali:{" "}
+        <code className="rounded bg-gray-100 px-1">powershell -ExecutionPolicy Bypass -File scripts\cetak-eppos.ps1</code>
+        . Cadangan dialog Chrome: paper {halaman} mm, Margin None, Skala 100%. Setelan di{" "}
         <Link href="/pengaturan" className="text-orange-700 underline">
           Data toko
         </Link>
