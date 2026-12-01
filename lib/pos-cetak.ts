@@ -64,6 +64,11 @@ export function lebarIsiPos(setelan: SetelanPos) {
   return Math.max(40, lebarHalamanPos(s) - s.marginKiri - s.marginKanan);
 }
 
+/**
+ * Gaya nota + utilitas layout setara Tailwind.
+ * Iframe cetak tidak memuat Tailwind, jadi class seperti flex/justify-between
+ * harus didefinisikan di sini agar angka tidak nempel dan tinggi benar.
+ */
 export function gayaNotaPos(setelan: SetelanPos, kelas = ".nota-pos") {
   const s = normalisasiSetelanPos(setelan);
   const halaman = lebarHalamanPos(s);
@@ -90,28 +95,70 @@ ${kelas} {
   print-color-adjust: exact !important;
   -webkit-print-color-adjust: exact !important;
 }
-${kelas} * {
+${kelas} *,
+${kelas} *::before,
+${kelas} *::after {
+  box-sizing: border-box !important;
   color: #000 !important;
   border-color: #000 !important;
-  font-weight: 400 !important;
   -webkit-font-smoothing: none !important;
   text-rendering: optimizeSpeed !important;
 }
+${kelas} p,
+${kelas} div,
+${kelas} span {
+  margin: 0 !important;
+}
 ${kelas} .font-bold,
 ${kelas} .font-bold * {
-  font-weight: 600 !important;
+  font-weight: 700 !important;
 }
 ${kelas} svg {
   height: ${s.lebar <= 58 ? 6 : 7}mm !important;
   width: auto !important;
+  display: block !important;
   filter: brightness(0) !important;
 }
-${kelas} .flex { gap: 0.6mm !important; }
-${kelas} .mb-1 { margin-bottom: 0.4mm !important; }
-${kelas} .mt-1 { margin-top: 0 !important; }
+${kelas} .flex {
+  display: flex !important;
+}
+${kelas} .inline-flex {
+  display: inline-flex !important;
+}
+${kelas} .justify-between {
+  display: flex !important;
+  justify-content: space-between !important;
+  width: 100% !important;
+  gap: 2mm !important;
+}
+${kelas} .justify-center {
+  justify-content: center !important;
+}
+${kelas} .items-center {
+  align-items: center !important;
+}
+${kelas} .gap-1 { gap: 1mm !important; }
+${kelas} .gap-2 { gap: 2mm !important; }
+${kelas} .gap-3 { gap: 3mm !important; }
+${kelas} .gap-4 { gap: 4mm !important; }
+${kelas} .mb-1 { margin-bottom: 1mm !important; }
+${kelas} .mt-1 { margin-top: 1mm !important; }
+${kelas} .pl-2 { padding-left: 2mm !important; }
+${kelas} .text-center { text-align: center !important; }
+${kelas} .text-sm { font-size: ${s.lebar <= 58 ? 9.5 : 12}px !important; }
+${kelas} .break-words {
+  overflow-wrap: anywhere !important;
+  word-break: break-word !important;
+}
+${kelas} .whitespace-pre-line { white-space: pre-line !important; }
+${kelas} .whitespace-nowrap { white-space: nowrap !important; }
+${kelas} .shrink-0 { flex-shrink: 0 !important; }
+${kelas} .min-w-0 { min-width: 0 !important; }
+${kelas} .flex-1 { flex: 1 1 0% !important; }
 ${kelas} .garis-nota {
   width: 100% !important;
-  margin: 0.6mm 0 !important;
+  margin: 0.8mm 0 !important;
+  border: none !important;
   border-top: 1px solid #000 !important;
 }
 ${kelas} .meta-kunci {
@@ -126,7 +173,8 @@ export function tinggiKertasPos(
   marginBawah: number,
   lebarHalaman = 80,
 ) {
-  const isi = Math.ceil((tinggiPx * 25.4) / 96) + marginAtas + marginBawah + 1;
+  // Buffer kecil (+2) supaya isi tidak terpotong / tidak loncat ke halaman 2.
+  const isi = Math.ceil((tinggiPx * 25.4) / 96) + marginAtas + marginBawah + 2;
   if (isi > 200) return isi <= 210 ? 210 : 297;
   // Tinggi harus >= lebar halaman supaya Chrome/printer tidak memutar jadi landscape.
   const bulat = Math.max(50, Math.ceil(isi / 5) * 5);
@@ -136,6 +184,24 @@ export function tinggiKertasPos(
 /** CSS @page portrait: width x height, tinggi selalu >= lebar halaman. */
 export function cssHalamanPos(lebarHalaman: number, tinggi: number) {
   return `@page { size: ${lebarHalaman}mm ${Math.max(lebarHalaman, tinggi)}mm; margin: 0; }`;
+}
+
+/** CSS lengkap dokumen cetak/ukur: reset html/body + @page + gaya nota. */
+export function cssDokumenCetak(setelan: SetelanPos, tinggiMm: number) {
+  const s = normalisasiSetelanPos(setelan);
+  const halaman = lebarHalamanPos(s);
+  const tinggi = Math.max(halaman, tinggiMm);
+  return `
+html, body {
+  margin: 0 !important;
+  padding: 0 !important;
+  width: ${halaman}mm !important;
+  background: #fff !important;
+  color: #000 !important;
+}
+${cssHalamanPos(halaman, tinggi)}
+${gayaNotaPos(s)}
+`.trim();
 }
 
 /** Dokumen HTML terpisah untuk iframe cetak — tanpa chrome aplikasi. */
@@ -150,15 +216,7 @@ export function htmlCetakIframe(setelan: SetelanPos, isiNotaHtml: string, tinggi
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Nota</title>
 <style>
-html, body {
-  margin: 0 !important;
-  padding: 0 !important;
-  width: ${halaman}mm !important;
-  background: #fff !important;
-  color: #000 !important;
-}
-${cssHalamanPos(halaman, tinggi)}
-${gayaNotaPos(s)}
+${cssDokumenCetak(s, tinggi)}
 </style>
 </head>
 <body>

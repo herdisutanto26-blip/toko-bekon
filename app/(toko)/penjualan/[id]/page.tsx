@@ -8,7 +8,14 @@ import { useSetelanPos } from "@/components/SetelanPos";
 import { db } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { labelProyek, sisaTagihan } from "@/lib/format";
-import { gayaNotaPos, htmlCetakIframe, lebarHalamanPos, tinggiKertasPos, type SetelanPos } from "@/lib/pos-cetak";
+import {
+  cssDokumenCetak,
+  gayaNotaPos,
+  htmlCetakIframe,
+  lebarHalamanPos,
+  tinggiKertasPos,
+  type SetelanPos,
+} from "@/lib/pos-cetak";
 import { supabase } from "@/lib/supabase";
 
 type Nota = {
@@ -81,14 +88,37 @@ function ukurTinggiNota(setelan: SetelanPos) {
   const nota = document.querySelector<HTMLElement>(".nota-pos");
   if (!nota) return 0;
   const halaman = lebarHalamanPos(setelan);
-  const salin = nota.cloneNode(true) as HTMLElement;
-  salin.classList.remove("nota-pos");
-  salin.classList.add("nota-ukur");
-  salin.setAttribute("aria-hidden", "true");
-  salin.style.cssText = `position:fixed;left:0;top:0;width:${halaman}mm;visibility:hidden;pointer-events:none;`;
-  document.body.appendChild(salin);
-  const px = salin.getBoundingClientRect().height;
-  salin.remove();
+
+  // Ukur di iframe dengan CSS cetak yang sama (tanpa Tailwind halaman app).
+  const iframe = document.createElement("iframe");
+  iframe.setAttribute("aria-hidden", "true");
+  iframe.style.cssText = `position:fixed;left:-10000px;top:0;width:${halaman}mm;height:2000mm;border:0;opacity:0;pointer-events:none;visibility:hidden;`;
+  document.body.appendChild(iframe);
+
+  const dok = iframe.contentDocument;
+  if (!dok) {
+    iframe.remove();
+    return 0;
+  }
+
+  dok.open();
+  dok.write(`<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8" />
+<style>
+${cssDokumenCetak(setelan, halaman)}
+</style>
+</head>
+<body>
+${nota.outerHTML}
+</body>
+</html>`);
+  dok.close();
+
+  const target = dok.querySelector<HTMLElement>(".nota-pos");
+  const px = target ? target.getBoundingClientRect().height : 0;
+  iframe.remove();
   return tinggiKertasPos(px, setelan.marginAtas, setelan.marginBawah, halaman);
 }
 
@@ -182,8 +212,8 @@ async function cetakNota(setelan: SetelanPos) {
   const ok = await siapkanKertas(mm);
   pesanKertas(
     ok
-      ? `Kertas Nota ${mm} siap. Di dialog Chrome/EPPOS: paper ${halaman} mm (bukan 58 mm), Scale 100%, Margin None, jangan Fit to page.`
-      : `Program printer belum tersambung. Di dialog EPPOS/Chrome pilih paper ${halaman} mm (bukan 58 mm), Scale 100%, Margin None, matikan Fit to page, lalu cetak.`
+      ? `Kertas Nota ${mm} siap. Di dialog Chrome/EPPOS: paper ${halaman} mm (bukan 58 mm), Skala 100%, Margin = None (bukan Default), matikan Header dan footer, jangan Fit to page.`
+      : `Program printer belum tersambung. Di dialog EPPOS/Chrome pilih paper ${halaman} mm (bukan 58 mm), Skala 100%, Margin = None (bukan Default), matikan Header dan footer, matikan Fit to page, lalu cetak.`
   );
   cetakLewatIframe(setelan, mm);
 }
@@ -315,17 +345,15 @@ export default function NotaJualPage() {
 
   return (
     <div>
-      <style>{`
-        ${gaya}
-        ${gayaNotaPos(setelan, ".nota-ukur")}
-      `}</style>
+      <style>{gaya}</style>
       <button onClick={() => cetakNota(setelan)} className="no-print mb-1 bg-orange-600 text-white px-4 py-2 rounded-lg text-sm">
         Cetak nota
       </button>
       <p id="pesan-kertas-nota" className="no-print mb-1 text-xs text-gray-700" />
       <p className="no-print mb-4 text-xs text-gray-500">
         EPPOS · roll {setelan.lebar} mm · halaman {halaman} mm. Di dialog cetak: paper {halaman} mm
-        (bukan 58 mm), Scale 100%, Margin None, tanpa Fit to page. Margin dan data toko di{" "}
+        (bukan 58 mm), Skala 100%, Margin = None (bukan Default), matikan Header dan footer, tanpa Fit
+        to page. Margin dan data toko di{" "}
         <Link href="/pengaturan" className="text-orange-700 underline">
           Data toko
         </Link>
