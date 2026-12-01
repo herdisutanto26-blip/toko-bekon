@@ -76,10 +76,10 @@ function Garis() {
 
 const GAYA_NOTA = `
 .nota-pos {
-  width: 72mm !important;
-  max-width: 72mm !important;
+  width: 80mm !important;
+  max-width: 80mm !important;
   margin: 0 auto !important;
-  padding: 0 13mm !important;
+  padding: 1mm 4mm 0 6mm !important;
   box-sizing: border-box !important;
   border: none !important;
   border-radius: 0 !important;
@@ -87,7 +87,7 @@ const GAYA_NOTA = `
   background: #fff !important;
   color: #000 !important;
   font-family: Arial, Helvetica, sans-serif !important;
-  font-size: 11.5px !important;
+  font-size: 12.5px !important;
   font-weight: 400 !important;
   line-height: 1.15 !important;
   letter-spacing: 0 !important;
@@ -96,13 +96,6 @@ const GAYA_NOTA = `
   text-rendering: optimizeSpeed !important;
   print-color-adjust: exact !important;
   -webkit-print-color-adjust: exact !important;
-}
-html[data-lebar-nota="80"] .nota-pos {
-  width: 80mm !important;
-  max-width: 80mm !important;
-  padding: 1mm 4mm 0 6mm !important;
-  font-size: 12.5px !important;
-  line-height: 1.15 !important;
 }
 .nota-pos * {
   color: #000 !important;
@@ -130,7 +123,7 @@ html[data-lebar-nota="80"] .nota-pos {
 `.trim();
 
 function lebarAktif() {
-  return document.documentElement.dataset.lebarNota === "80" ? 80 : 72;
+  return 80;
 }
 
 function tinggiNota(px: number) {
@@ -203,34 +196,7 @@ async function siapkanKertas(mm: number) {
   }
 }
 
-async function bacaLebar() {
-  let tunggu = 2500;
-  try {
-    const izin = await navigator.permissions.query({ name: "loopback-network" as PermissionName });
-    if (izin.state === "denied") return 72;
-    if (izin.state === "prompt") tunggu = 12000;
-  } catch {
-    tunggu = 2500;
-  }
-  const batas = new AbortController();
-  const timer = window.setTimeout(() => batas.abort(), tunggu);
-  try {
-    const respon = await fetch("http://127.0.0.1:47321/kertas", {
-      signal: batas.signal,
-      targetAddressSpace: "loopback",
-    } as RequestInit);
-    if (!respon.ok) return 72;
-    const data = await respon.json();
-    return data.lebar === 80 ? 80 : 72;
-  } catch {
-    return 72;
-  } finally {
-    window.clearTimeout(timer);
-  }
-}
-
 async function cetakNota() {
-  document.documentElement.dataset.lebarNota = String(await bacaLebar());
   const mm = ukurNota();
   await siapkanKertas(mm);
   window.print();
@@ -377,7 +343,7 @@ export default function NotaJualPage() {
           html:has(.nota-pos) main,
           html:has(.nota-pos) main > div {
             display: block !important;
-            width: 72mm !important;
+            width: 80mm !important;
             height: auto !important;
             min-height: 0 !important;
             max-height: none !important;
@@ -387,14 +353,6 @@ export default function NotaJualPage() {
             padding: 0 !important;
             background: #fff !important;
             border: 0 !important;
-          }
-          html[data-lebar-nota="80"]:has(.nota-pos),
-          html[data-lebar-nota="80"]:has(.nota-pos) body,
-          html[data-lebar-nota="80"]:has(.nota-pos) body > div,
-          html[data-lebar-nota="80"]:has(.nota-pos) body > div > div,
-          html[data-lebar-nota="80"]:has(.nota-pos) main,
-          html[data-lebar-nota="80"]:has(.nota-pos) main > div {
-            width: 80mm !important;
           }
           ${GAYA_NOTA}
         }
