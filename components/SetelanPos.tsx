@@ -120,9 +120,9 @@ export function FormSetelanPos({
           ))}
         </div>
         <p className="mt-1 text-xs text-gray-600">
-          Untuk EPPOS 80 mm, pilih 80 mm — jangan 58 mm. Lebar halaman harus sama dengan paper size di
-          driver ({halaman} mm). Kalau dialog Chrome memakai 58 mm atau Fit to page, struk tetap sempit
-          meski roll fisik 80 mm.
+          Ukur lebar gulungan kertas di printer: kecil (±5,8 cm, printer tanpa pemotong otomatis) pilih 58 mm;
+          besar (±8 cm) pilih 80 mm. Pilihan ini menentukan jumlah huruf per baris saat cetak (58 mm = 32,
+          80 mm = 48). Kalau salah pilih, baris akan patah/berantakan di kertas.
         </p>
       </div>
 

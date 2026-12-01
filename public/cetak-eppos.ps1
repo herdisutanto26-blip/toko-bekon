@@ -106,7 +106,7 @@ function Find-EpposPrinter {
     if ($n -match "(?i)eppos") { return $n }
   }
   foreach ($n in $printers) {
-    if ($n -match "(?i)POS-?80|POS80") { return $n }
+    if ($n -match "(?i)POS-?(58|80)|58\s?mm|80\s?mm|thermal|receipt") { return $n }
   }
   return $printers | Select-Object -First 1
 }

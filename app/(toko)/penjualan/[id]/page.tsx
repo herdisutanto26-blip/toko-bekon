@@ -151,14 +151,17 @@ async function layananSiap(ms = 2500): Promise<boolean> {
 }
 
 async function cetakNota(isi: IsiNotaEscpos, opsi?: { paksaDialog?: boolean }) {
+  const lebar = isi.lebar === 58 ? 58 : 80;
   if (opsi?.paksaDialog) {
-    pesanKertas("Cadangan dialog: pilih POS-80 · kertas 80x210 · Margin Tidak ada · Skala 100%.");
+    pesanKertas(
+      `Cadangan dialog: pilih printer POS-${lebar} · ukuran kertas ${lebar} mm · Margin: Tidak ada · Skala: Default/100% (jangan "Sesuaikan").`,
+    );
     cetakGambarNota(isi);
     return;
   }
 
-  // Standar POS-80 = ESC/POS ke driver RAW (bukan gambar di dialog Chrome).
-  pesanKertas("Mencetak standar POS-80 ke EPPOS…");
+  // ESC/POS ke driver RAW (bukan gambar di dialog Chrome). Kolom mengikuti lebar roll.
+  pesanKertas(`Mencetak ke EPPOS (roll ${lebar} mm, ${lebar === 58 ? 32 : 48} kolom)…`);
   const ok = cetakEscposLangsung(isi);
   if (!ok) {
     pesanKertas("Gagal kirim cetak. Muat ulang halaman.");
@@ -213,6 +216,7 @@ function bangunIsiEscpos(
     profil: Profil | null;
     cara: string;
     namaKasir?: string | null;
+    lebar?: 58 | 80;
   },
 ): IsiNotaEscpos {
   const retur = nota.retur_penjualan.reduce((s, r) => s + Number(r.total), 0);
@@ -225,6 +229,7 @@ function bangunIsiEscpos(
   const subtotal = Number(nota.total) || nota.penjualan_item.reduce((s, item) => s + Number(item.subtotal), 0);
   const kirim = ekstra.kirim;
   return {
+    lebar: ekstra.lebar === 58 ? 58 : 80,
     namaToko: "Toko Bekon",
     alamat: ekstra.profil?.alamat,
     telepon: ekstra.profil?.telepon,
@@ -360,6 +365,7 @@ export default function NotaJualPage() {
           profil,
           cara,
           namaKasir: user?.nama,
+          lebar: setelan.lebar,
         }),
       );
       q.delete("cetak");
@@ -367,7 +373,7 @@ export default function NotaJualPage() {
       window.history.replaceState(null, "", `${window.location.pathname}${sisaQuery ? `?${sisaQuery}` : ""}`);
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [nota, siapCetak, uang, kirim, profil, cara, user?.nama]);
+  }, [nota, siapCetak, uang, kirim, profil, cara, user?.nama, setelan.lebar]);
 
   if (!nota) return <p className="text-sm text-gray-500">Memuat nota...</p>;
   const retur = nota.retur_penjualan.reduce((s, r) => s + Number(r.total), 0);
@@ -388,6 +394,7 @@ export default function NotaJualPage() {
     profil,
     cara,
     namaKasir: user?.nama,
+    lebar: setelan.lebar,
   });
 
   return (
@@ -423,8 +430,8 @@ export default function NotaJualPage() {
       </p>
       <p id="pesan-kertas-nota" className="no-print mb-1 text-xs font-medium text-gray-800" />
       <p className="no-print mb-4 text-xs text-gray-500">
-        Cetak standar POS-80 ke EPPOS memakai ESC/POS (lebar penuh, potong pas isi). Dialog Chrome dengan kertas
-        80×210 + Margin Default sering kosong/kepotong — itu bukan cara standar thermal. Setelan toko di{" "}
+        Cetak ke EPPOS memakai ESC/POS, lebar mengikuti roll yang dipilih di Data toko (sekarang {setelan.lebar} mm).
+        Kalau struk terpotong atau terlalu sempit, cek lebar roll di sana. Setelan toko di{" "}
         <Link href="/pengaturan" className="text-orange-700 underline">
           Data toko
         </Link>

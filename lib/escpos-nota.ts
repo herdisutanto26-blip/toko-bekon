@@ -1,8 +1,23 @@
-/** Builder struk 80 mm (48 kolom) — ESC/POS dan cetak gambar browser. */
+/** Builder struk thermal 58 mm (32 kolom) / 80 mm (48 kolom) — ESC/POS dan cetak gambar browser. */
 
-const COL = 48;
+export type LebarRoll = 58 | 80;
 
-/** Lebar titik printer thermal 80 mm @ 203 dpi. */
+/** Kolom huruf Font A (12x24) per baris: 58 mm = 32, 80 mm = 48. */
+export function kolomRoll(lebar: LebarRoll = 80) {
+  return lebar === 58 ? 32 : 48;
+}
+
+/** Lebar titik cetak @ 203 dpi: 58 mm = 384 (48 mm area cetak), 80 mm = 576 (72 mm). */
+export function titikRoll(lebar: LebarRoll = 80) {
+  return lebar === 58 ? 384 : 576;
+}
+
+/** Lebar area cetak fisik kepala printer (mm). */
+export function areaCetakMm(lebar: LebarRoll = 80) {
+  return lebar === 58 ? 48 : 72;
+}
+
+/** @deprecated pakai titikRoll(80). */
 export const LEBAR_TITIK_80MM = 576;
 
 function enc(teks: string): number[] {
@@ -14,11 +29,11 @@ function enc(teks: string): number[] {
   return out;
 }
 
-function garis(char = "-") {
-  return char.repeat(COL);
+function garis(char: string, col: number) {
+  return char.repeat(col);
 }
 
-function potong(teks: string, max = COL): string[] {
+function potong(teks: string, max: number): string[] {
   const t = teks.trim();
   if (!t) return [""];
   const hasil: string[] = [];
@@ -34,20 +49,22 @@ function potong(teks: string, max = COL): string[] {
   return hasil;
 }
 
-function kiriKanan(kiri: string, kanan: string, lebar = COL): string {
+function kiriKanan(kiri: string, kanan: string, lebar: number): string {
   const kananAman = kanan.length > lebar ? kanan.slice(kanan.length - lebar) : kanan;
   const ruang = Math.max(0, lebar - kananAman.length);
   const k = kiri.length > ruang ? kiri.slice(0, ruang) : kiri;
   return k + " ".repeat(lebar - k.length - kananAman.length) + kananAman;
 }
 
-function tengah(teks: string, lebar = COL): string {
+function tengah(teks: string, lebar: number): string {
   const t = teks.length > lebar ? teks.slice(0, lebar) : teks;
   const pad = Math.floor((lebar - t.length) / 2);
   return " ".repeat(pad) + t + " ".repeat(lebar - pad - t.length);
 }
 
 export type IsiNotaEscpos = {
+  /** Lebar roll kertas di printer. Bawaan 80. */
+  lebar?: LebarRoll;
   namaToko?: string;
   alamat?: string | null;
   telepon?: string | null;
@@ -83,65 +100,68 @@ export type BarisNota = { teks: string; tebal?: boolean };
 export function bangunBarisNota(isi: IsiNotaEscpos): BarisNota[] {
   const out: BarisNota[] = [];
   const add = (teks: string, tebal = false) => out.push({ teks, tebal });
+  const C = kolomRoll(isi.lebar);
 
-  add(tengah(isi.namaToko || "Toko Bekon"), true);
-  if (isi.alamat?.trim()) potong(isi.alamat.trim()).forEach((l) => add(tengah(l)));
-  if (isi.telepon?.trim()) add(tengah(`WA/Telp: ${isi.telepon.trim()}`));
-  add(garis("="));
-  add(kiriKanan("No. Nota", isi.nomor));
-  add(kiriKanan("Tanggal", isi.tanggal));
-  if (isi.kasir) add(kiriKanan("Kasir", isi.kasir));
-  add(kiriKanan("Pelanggan", isi.pelanggan));
-  if (isi.hp) add(kiriKanan("HP", isi.hp));
+  add(tengah(isi.namaToko || "Toko Bekon", C), true);
+  if (isi.alamat?.trim()) potong(isi.alamat.trim(), C).forEach((l) => add(tengah(l, C)));
+  if (isi.telepon?.trim()) add(tengah(`WA/Telp: ${isi.telepon.trim()}`, C));
+  add(garis("=", C));
+  add(kiriKanan("No. Nota", isi.nomor, C));
+  add(kiriKanan("Tanggal", isi.tanggal, C));
+  if (isi.kasir) add(kiriKanan("Kasir", isi.kasir, C));
+  add(kiriKanan("Pelanggan", isi.pelanggan, C));
+  if (isi.hp) add(kiriKanan("HP", isi.hp, C));
   if (isi.proyek) {
-    potong(`Proyek: ${isi.proyek}`).forEach((l, i) => add(i === 0 ? l : `  ${l}`));
+    potong(`Proyek: ${isi.proyek}`, C).forEach((l, i) => add(i === 0 ? l : `  ${l}`));
   }
-  if (isi.kirimLabel && isi.kirimNilai) add(kiriKanan(isi.kirimLabel, isi.kirimNilai));
-  add(garis("-"));
+  if (isi.kirimLabel && isi.kirimNilai) add(kiriKanan(isi.kirimLabel, isi.kirimNilai, C));
+  add(garis("-", C));
 
   for (const it of isi.item) {
-    potong(it.nama).forEach((l) => add(l));
-    add(kiriKanan(`  ${it.qty} x ${it.harga}`, it.jumlah));
+    potong(it.nama, C).forEach((l) => add(l));
+    add(kiriKanan(`  ${it.qty} x ${it.harga}`, it.jumlah, C));
   }
 
-  add(garis("-"));
+  add(garis("-", C));
   add(`brg = ${isi.brg}    qty = ${isi.qty}`);
-  if (isi.subtotal) add(kiriKanan("Subtotal", isi.subtotal));
-  if (isi.diskon) add(kiriKanan("Diskon", isi.diskon));
-  if (isi.retur) add(kiriKanan("Retur", isi.retur));
-  add(garis("="));
-  add(kiriKanan("TOTAL", isi.total), true);
-  if (isi.bayar) add(kiriKanan(isi.bayarLabel || "Bayar", isi.bayar));
-  if (isi.kembali != null && isi.kembali !== "") add(kiriKanan("Kembali", isi.kembali));
-  if (isi.jatuhTempo) add(kiriKanan("Jatuh tempo", isi.jatuhTempo));
-  if (isi.sisa) add(kiriKanan("Sisa", isi.sisa));
+  if (isi.subtotal) add(kiriKanan("Subtotal", isi.subtotal, C));
+  if (isi.diskon) add(kiriKanan("Diskon", isi.diskon, C));
+  if (isi.retur) add(kiriKanan("Retur", isi.retur, C));
+  add(garis("=", C));
+  add(kiriKanan("TOTAL", isi.total, C), true);
+  if (isi.bayar) add(kiriKanan(isi.bayarLabel || "Bayar", isi.bayar, C));
+  if (isi.kembali != null && isi.kembali !== "") add(kiriKanan("Kembali", isi.kembali, C));
+  if (isi.jatuhTempo) add(kiriKanan("Jatuh tempo", isi.jatuhTempo, C));
+  if (isi.sisa) add(kiriKanan("Sisa", isi.sisa, C));
   if (isi.catatan?.trim()) {
-    add(garis("-"));
-    potong(isi.catatan.trim()).forEach((l) => add(l));
+    add(garis("-", C));
+    potong(isi.catatan.trim(), C).forEach((l) => add(l));
   }
   if (isi.ucapan || isi.catatanToko || isi.ig) {
-    add(garis("-"));
-    if (isi.ucapan?.trim()) potong(isi.ucapan.trim()).forEach((l) => add(tengah(l)));
-    if (isi.catatanToko?.trim()) potong(isi.catatanToko.trim()).forEach((l) => add(tengah(l)));
+    add(garis("-", C));
+    if (isi.ucapan?.trim()) potong(isi.ucapan.trim(), C).forEach((l) => add(tengah(l, C)));
+    if (isi.catatanToko?.trim()) potong(isi.catatanToko.trim(), C).forEach((l) => add(tengah(l, C)));
     if (isi.ig?.trim()) {
       const ig = isi.ig.trim().startsWith("@") ? isi.ig.trim() : `@${isi.ig.trim()}`;
-      add(tengah(`IG: ${ig}`));
+      add(tengah(`IG: ${ig}`, C));
     }
   }
 
   return out;
 }
 
-/** Gambar PNG struk penuh 80 mm — untuk dialog print Chrome biasa. */
+/** Gambar PNG struk penuh selebar area cetak roll — untuk dialog print Chrome biasa. */
 export function bangunGambarNota(isi: IsiNotaEscpos): { src: string; tinggiMm: number } | null {
   const baris = bangunBarisNota(isi);
-  const colW = LEBAR_TITIK_80MM / COL;
+  const col = kolomRoll(isi.lebar);
+  const titik = titikRoll(isi.lebar);
+  const colW = titik / col; // 12 titik per huruf, sama dengan Font A printer
   const lineH = 20;
   const padY = 6;
   const tinggiPx = padY * 2 + baris.length * lineH + 8;
 
   const canvas = document.createElement("canvas");
-  canvas.width = LEBAR_TITIK_80MM;
+  canvas.width = titik;
   canvas.height = Math.max(tinggiPx, lineH * 4);
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
@@ -155,30 +175,33 @@ export function bangunGambarNota(isi: IsiNotaEscpos): { src: string; tinggiMm: n
   for (const b of baris) {
     const size = b.tebal ? 16 : 14;
     ctx.font = `${b.tebal ? "700" : "400"} ${size}px "Courier New", Courier, monospace`;
-    const teks = b.teks.padEnd(COL).slice(0, COL);
-    for (let i = 0; i < COL; i++) {
+    const teks = b.teks.padEnd(col).slice(0, col);
+    for (let i = 0; i < col; i++) {
       const ch = teks[i] ?? " ";
       if (ch !== " ") ctx.fillText(ch, Math.round(i * colW), y);
     }
     y += lineH;
   }
 
-  // Tinggi kertas = proporsi lebar 80 mm (agar @page tidak jadi A4)
-  const tinggiMm = Math.max(40, Math.round((canvas.height / LEBAR_TITIK_80MM) * 80 * 10) / 10);
+  const area = areaCetakMm(isi.lebar);
+  const tinggiMm = Math.max(30, Math.round((canvas.height / titik) * area * 10) / 10);
   return { src: canvas.toDataURL("image/png"), tinggiMm };
 }
 
 /**
- * Cadangan dialog Chrome untuk kertas ZPrinter 80x210.
- * Margin Default di driver memotong tepi — isi dipad 4 mm kiri/kanan.
+ * Cadangan dialog Chrome. Halaman = lebar roll (58/80 mm), tinggi = tinggi struk,
+ * gambar = lebar area cetak (48/72 mm) di tengah — sisa 5 mm kiri/kanan adalah
+ * tepi kertas yang memang tidak tersentuh kepala printer.
  */
 export function cetakGambarNota(isi: IsiNotaEscpos) {
   const gambar = bangunGambarNota(isi);
   if (!gambar) return false;
-  const { src } = gambar;
-  // Cocok dengan form driver EPPOS: ZPrinter Paper (80 x 210mm)
-  const halamanW = 80;
-  const halamanH = 210;
+  const { src, tinggiMm } = gambar;
+  const lebar: LebarRoll = isi.lebar === 58 ? 58 : 80;
+  const area = areaCetakMm(lebar);
+  const halamanW = lebar;
+  const halamanH = Math.ceil(tinggiMm + 8);
+  const tepi = (lebar - area) / 2;
 
   const lama = document.getElementById("iframe-cetak-nota");
   if (lama) lama.remove();
@@ -211,19 +234,19 @@ html, body {
   background: #fff !important;
 }
 .wrap {
-  padding: 3mm 4mm 3mm 5mm;
+  padding: 3mm ${tepi}mm 5mm ${tepi}mm;
 }
 img {
   display: block;
-  width: 71mm !important;
-  max-width: 71mm !important;
+  width: ${area}mm !important;
+  max-width: ${area}mm !important;
   height: auto !important;
   image-rendering: pixelated;
 }
 </style>
 </head>
 <body>
-<div class="wrap"><img id="struk" src="${src}" width="576" alt="Nota" /></div>
+<div class="wrap"><img id="struk" src="${src}" width="${titikRoll(lebar)}" alt="Nota" /></div>
 </body>
 </html>`);
   dok.close();
