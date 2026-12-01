@@ -120,7 +120,9 @@ export function FormSetelanPos({
           ))}
         </div>
         <p className="mt-1 text-xs text-gray-600">
-          Area cetak aman {halaman} mm (bukan lebar roll penuh, supaya tepi tidak terpotong printer).
+          Untuk EPPOS 80 mm, pilih 80 mm — jangan 58 mm. Lebar halaman harus sama dengan paper size di
+          driver ({halaman} mm). Kalau dialog Chrome memakai 58 mm atau Fit to page, struk tetap sempit
+          meski roll fisik 80 mm.
         </p>
       </div>
 
@@ -154,7 +156,7 @@ export function FormSetelanPos({
       />
 
       <p className="text-xs text-gray-600">
-        Area tulis sekitar {isi.toFixed(1)} mm dari area cetak {halaman} mm (roll {setelan.lebar} mm).
+        Area tulis sekitar {isi.toFixed(1)} mm pada halaman {halaman} mm (roll {setelan.lebar} mm).
       </p>
 
       {pesan && <p className="text-sm text-green-700">{pesan}</p>}

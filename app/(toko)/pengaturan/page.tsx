@@ -200,7 +200,9 @@ export default function PengaturanTokoPage() {
       <div>
         <h2 className="mb-1 text-xl font-bold text-gray-800">Printer POS</h2>
         <p className="mb-4 text-sm text-gray-600">
-          Atur lebar kertas dan margin cetak. Setelan disimpan di komputer kasir ini, lalu dipakai saat mencetak nota.
+          Atur lebar kertas dan margin cetak untuk EPPOS / POS-80. Setelan disimpan di komputer kasir
+          ini. Saat dialog cetak Chrome: pilih printer EPPOS, paper 80 mm (bukan 58 mm), Scale 100%,
+          Margin None, dan matikan Fit to page / Fit to paper.
         </p>
         <div className="grid gap-6 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
           <div className="space-y-3 rounded-xl border border-gray-200 bg-white p-4">

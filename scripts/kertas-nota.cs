@@ -270,7 +270,7 @@ class KertasNota {
       Console.WriteLine("port " + ex.ErrorCode);
       return;
     }
-    Console.WriteLine("siap " + printer);
+    Console.WriteLine("siap eppos");
     while (listener.IsListening) {
       HttpListenerContext ctx;
       try {
@@ -286,7 +286,7 @@ class KertasNota {
             return;
           }
           if (konteks.Request.HttpMethod == "GET") {
-            Balas(konteks, 200, "{\"ok\":true,\"lebar\":80}");
+            Balas(konteks, 200, "{\"ok\":true,\"lebar\":80,\"printer\":\"eppos\"}");
             return;
           }
           if (konteks.Request.HttpMethod != "POST") {

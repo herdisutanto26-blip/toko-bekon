@@ -10,13 +10,13 @@ export type SetelanPos = {
 
 export const SETELAN_POS_BAWAAN: SetelanPos = {
   lebar: 80,
-  marginKiri: 3,
-  marginKanan: 1,
+  marginKiri: 2,
+  marginKanan: 2,
   marginAtas: 0.5,
   marginBawah: 1,
 };
 
-const KUNCI = "toko-pos-cetak-v2";
+const KUNCI = "toko-pos-cetak-v3";
 
 function angka(nilai: unknown, cadangan: number, min: number, max: number) {
   const n = Number(nilai);
@@ -24,9 +24,9 @@ function angka(nilai: unknown, cadangan: number, min: number, max: number) {
   return Math.min(max, Math.max(min, Math.round(n * 10) / 10));
 }
 
-/** Lebar area cetak aman: 72 mm untuk roll 80, 48 mm untuk roll 58. */
+/** Lebar halaman = lebar roll driver (80 mm untuk EPPOS 80, 58 untuk roll 58). */
 export function lebarHalamanPos(setelan: Pick<SetelanPos, "lebar">) {
-  return setelan.lebar <= 58 ? 48 : 72;
+  return setelan.lebar <= 58 ? 58 : 80;
 }
 
 export function normalisasiSetelanPos(mentah: Partial<SetelanPos> | null | undefined): SetelanPos {
@@ -80,9 +80,9 @@ ${kelas} {
   background: #fff !important;
   color: #000 !important;
   font-family: Arial, Helvetica, sans-serif !important;
-  font-size: ${s.lebar <= 58 ? 10.5 : 12}px !important;
+  font-size: ${s.lebar <= 58 ? 10.5 : 13}px !important;
   font-weight: 400 !important;
-  line-height: 1.12 !important;
+  line-height: 1.1 !important;
   letter-spacing: 0 !important;
   -webkit-font-smoothing: none !important;
   -moz-osx-font-smoothing: unset !important;
@@ -110,6 +110,7 @@ ${kelas} .flex { gap: 0.6mm !important; }
 ${kelas} .mb-1 { margin-bottom: 0.4mm !important; }
 ${kelas} .mt-1 { margin-top: 0 !important; }
 ${kelas} .garis-nota {
+  width: 100% !important;
   margin: 0.6mm 0 !important;
   border-top: 1px solid #000 !important;
 }
@@ -123,7 +124,7 @@ export function tinggiKertasPos(
   tinggiPx: number,
   marginAtas: number,
   marginBawah: number,
-  lebarHalaman = 72,
+  lebarHalaman = 80,
 ) {
   const isi = Math.ceil((tinggiPx * 25.4) / 96) + marginAtas + marginBawah + 1;
   if (isi > 200) return isi <= 210 ? 210 : 297;
@@ -134,5 +135,34 @@ export function tinggiKertasPos(
 
 /** CSS @page portrait: width x height, tinggi selalu >= lebar halaman. */
 export function cssHalamanPos(lebarHalaman: number, tinggi: number) {
-  return `@media print { @page { size: ${lebarHalaman}mm ${Math.max(lebarHalaman, tinggi)}mm; margin: 0; } }`;
+  return `@page { size: ${lebarHalaman}mm ${Math.max(lebarHalaman, tinggi)}mm; margin: 0; }`;
+}
+
+/** Dokumen HTML terpisah untuk iframe cetak — tanpa chrome aplikasi. */
+export function htmlCetakIframe(setelan: SetelanPos, isiNotaHtml: string, tinggiMm: number) {
+  const s = normalisasiSetelanPos(setelan);
+  const halaman = lebarHalamanPos(s);
+  const tinggi = Math.max(halaman, tinggiMm);
+  return `<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Nota</title>
+<style>
+html, body {
+  margin: 0 !important;
+  padding: 0 !important;
+  width: ${halaman}mm !important;
+  background: #fff !important;
+  color: #000 !important;
+}
+${cssHalamanPos(halaman, tinggi)}
+${gayaNotaPos(s)}
+</style>
+</head>
+<body>
+${isiNotaHtml}
+</body>
+</html>`;
 }
