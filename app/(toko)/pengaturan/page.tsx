@@ -200,8 +200,12 @@ export default function PengaturanTokoPage() {
       <div>
         <h2 className="mb-1 text-xl font-bold text-gray-800">Printer POS</h2>
         <p className="mb-4 text-sm text-gray-600">
-          Cetak nota memakai dialog Chrome biasa (gambar struk 80 mm). Di dialog pilih printer EPPOS /
-          POS-80, kertas 80 mm, Margin None, Skala 100%. Setelan di bawah untuk pratinjau di layar.
+          Cetak standar POS-80 ke EPPOS: pasang sekali{" "}
+          <a href="/cetak-eppos.bat" download className="text-orange-700 underline">
+            cetak-eppos.bat
+          </a>{" "}
+          (otomatis jalan saat Windows start). Setelah itu Cetak nota langsung, tanpa dialog Chrome. Setelan di
+          bawah untuk pratinjau layar.
         </p>
         <div className="grid gap-6 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
           <div className="space-y-3 rounded-xl border border-gray-200 bg-white p-4">

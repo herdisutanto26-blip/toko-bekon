@@ -9,8 +9,10 @@ npm install
 npm run dev
 ```
 
-## Cetak EPPOS (80 mm)
+## Cetak standar POS-80 (EPPOS)
 
-Klik **Cetak nota** → dialog print Chrome → pilih printer **POS-80 / EPPOS**, kertas **80 mm**, Margin **None**, Skala **100%**.
+Dialog Chrome (gambar + Margin Default + kertas 80×210) sering kepotong / kosong. Cara standar thermal:
 
-Tidak perlu program tambahan di PC kasir.
+1. Di PC kasir unduh [cetak-eppos.bat](https://toko-bekon.vercel.app/cetak-eppos.bat), klik dua kali.
+2. Tunggu tulisan **SIAP** (file dipasang ke Startup Windows).
+3. Klik **Cetak nota** — struk keluar langsung (ESC/POS), tanpa atur margin/kertas.

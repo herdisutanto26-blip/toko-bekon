@@ -168,11 +168,17 @@ export function bangunGambarNota(isi: IsiNotaEscpos): { src: string; tinggiMm: n
   return { src: canvas.toDataURL("image/png"), tinggiMm };
 }
 
-/** Buka dialog print Chrome dengan gambar 80 mm (tanpa layanan lokal). */
+/**
+ * Cadangan dialog Chrome untuk kertas ZPrinter 80x210.
+ * Margin Default di driver memotong tepi — isi dipad 4 mm kiri/kanan.
+ */
 export function cetakGambarNota(isi: IsiNotaEscpos) {
   const gambar = bangunGambarNota(isi);
   if (!gambar) return false;
-  const { src, tinggiMm } = gambar;
+  const { src } = gambar;
+  // Cocok dengan form driver EPPOS: ZPrinter Paper (80 x 210mm)
+  const halamanW = 80;
+  const halamanH = 210;
 
   const lama = document.getElementById("iframe-cetak-nota");
   if (lama) lama.remove();
@@ -180,7 +186,7 @@ export function cetakGambarNota(isi: IsiNotaEscpos) {
   const iframe = document.createElement("iframe");
   iframe.id = "iframe-cetak-nota";
   iframe.setAttribute("aria-hidden", "true");
-  iframe.style.cssText = `position:fixed;left:0;top:0;width:80mm;height:${tinggiMm}mm;border:0;opacity:0;pointer-events:none;z-index:-1;`;
+  iframe.style.cssText = `position:fixed;left:0;top:0;width:${halamanW}mm;height:${halamanH}mm;border:0;opacity:0;pointer-events:none;z-index:-1;`;
   document.body.appendChild(iframe);
 
   const dok = iframe.contentDocument;
@@ -197,24 +203,27 @@ export function cetakGambarNota(isi: IsiNotaEscpos) {
 <meta charset="utf-8" />
 <title>Nota</title>
 <style>
-@page { size: 80mm ${tinggiMm}mm; margin: 0; }
+@page { size: ${halamanW}mm ${halamanH}mm; margin: 0; }
 * { margin: 0; padding: 0; box-sizing: border-box; }
 html, body {
-  width: 80mm !important;
-  height: ${tinggiMm}mm !important;
-  overflow: hidden !important;
+  width: ${halamanW}mm !important;
+  min-height: ${halamanH}mm !important;
   background: #fff !important;
+}
+.wrap {
+  padding: 3mm 4mm 3mm 5mm;
 }
 img {
   display: block;
-  width: 80mm !important;
+  width: 71mm !important;
+  max-width: 71mm !important;
   height: auto !important;
   image-rendering: pixelated;
 }
 </style>
 </head>
 <body>
-<img id="struk" src="${src}" width="576" alt="Nota" />
+<div class="wrap"><img id="struk" src="${src}" width="576" alt="Nota" /></div>
 </body>
 </html>`);
   dok.close();

@@ -1,9 +1,37 @@
-# Layanan cetak mentah EPPOS untuk Toko Bekon.
-# Jalankan: cetak-eppos.bat  ATAU
-#   powershell -ExecutionPolicy Bypass -File cetak-eppos.ps1
+# Layanan cetak mentah standar POS-80 / EPPOS untuk Toko Bekon.
+# Jalankan sekali: cetak-eppos.bat (akan dipasang ke Startup Windows).
 
 $ErrorActionPreference = "Stop"
 $Port = 47321
+
+# Pasang ke folder tetap + Startup agar tiap nyala PC otomatis jalan.
+try {
+  $dir = Join-Path $env:LOCALAPPDATA "TokoBekon"
+  New-Item -ItemType Directory -Force -Path $dir | Out-Null
+  $targetPs1 = Join-Path $dir "cetak-eppos.ps1"
+  if ($PSCommandPath -and (Test-Path $PSCommandPath)) {
+    Copy-Item -Force $PSCommandPath $targetPs1
+  }
+  $bat = @"
+@echo off
+title Toko Bekon - Cetak EPPOS
+powershell -NoProfile -WindowStyle Normal -ExecutionPolicy Bypass -File "$targetPs1"
+"@
+  $batPath = Join-Path $dir "cetak-eppos.bat"
+  Set-Content -Path $batPath -Value $bat -Encoding ASCII
+  $startup = [Environment]::GetFolderPath("Startup")
+  $lnkPath = Join-Path $startup "TokoBekon-CetakEPPOS.lnk"
+  $w = New-Object -ComObject WScript.Shell
+  $sc = $w.CreateShortcut($lnkPath)
+  $sc.TargetPath = $batPath
+  $sc.WorkingDirectory = $dir
+  $sc.WindowStyle = 1
+  $sc.Description = "Layanan cetak POS-80 Toko Bekon"
+  $sc.Save()
+  Write-Host "Dipasang otomatis saat Windows start: $lnkPath"
+} catch {
+  Write-Host "Catatan: gagal pasang Startup ($_). Layanan tetap jalan sekarang."
+}
 
 Add-Type -TypeDefinition @"
 using System;

@@ -8,9 +8,16 @@ import { useSetelanPos } from "@/components/SetelanPos";
 import { db } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { labelProyek, sisaTagihan } from "@/lib/format";
-import { cetakGambarNota, type IsiNotaEscpos } from "@/lib/escpos-nota";
+import {
+  bangunEscposNota,
+  cetakGambarNota,
+  escposKeBase64,
+  type IsiNotaEscpos,
+} from "@/lib/escpos-nota";
 import { gayaNotaPos, lebarHalamanPos } from "@/lib/pos-cetak";
 import { supabase } from "@/lib/supabase";
+
+const URL_CETAK = "http://127.0.0.1:47321";
 
 type Nota = {
   nomor_nota: string;
@@ -83,12 +90,74 @@ function pesanKertas(teks: string) {
   if (pesan) pesan.textContent = teks;
 }
 
-function cetakNota(isi: IsiNotaEscpos) {
+/** Cetak standar POS-80: ESC/POS mentah ke EPPOS (form POST, tanpa dialog Chrome). */
+function cetakEscposLangsung(isi: IsiNotaEscpos): boolean {
+  try {
+    const data = escposKeBase64(bangunEscposNota(isi));
+    const form = document.createElement("form");
+    form.method = "POST";
+    form.action = `${URL_CETAK}/cetak`;
+    form.target = "_blank";
+    form.acceptCharset = "UTF-8";
+    form.style.display = "none";
+    const input = document.createElement("input");
+    input.type = "hidden";
+    input.name = "data";
+    input.value = data;
+    form.appendChild(input);
+    document.body.appendChild(form);
+    form.submit();
+    window.setTimeout(() => form.remove(), 2000);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function layananSiap(ms = 2500): Promise<boolean> {
+  const batas = new AbortController();
+  const timer = window.setTimeout(() => batas.abort(), ms);
+  try {
+    const respon = await fetch(`${URL_CETAK}/status`, {
+      method: "GET",
+      signal: batas.signal,
+      mode: "cors",
+      cache: "no-store",
+      ...( { targetAddressSpace: "loopback" } as RequestInit),
+    });
+    if (!respon.ok) return false;
+    const json = (await respon.json().catch(() => null)) as { cetak?: boolean } | null;
+    return json?.cetak === true;
+  } catch {
+    return false;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+async function cetakNota(isi: IsiNotaEscpos, opsi?: { paksaDialog?: boolean }) {
+  if (opsi?.paksaDialog) {
+    pesanKertas("Cadangan dialog: pilih POS-80 · kertas 80x210 · Margin Tidak ada · Skala 100%.");
+    cetakGambarNota(isi);
+    return;
+  }
+
+  // Standar POS-80 = ESC/POS ke driver RAW (bukan gambar di dialog Chrome).
+  pesanKertas("Mencetak standar POS-80 ke EPPOS…");
+  const ok = cetakEscposLangsung(isi);
+  if (!ok) {
+    pesanKertas("Gagal kirim cetak. Muat ulang halaman.");
+    return;
+  }
+
+  const siap = await layananSiap(2000);
+  if (siap) {
+    pesanKertas("Terkirim ke printer EPPOS (cetak langsung). Tab 'Cetak OK' boleh ditutup.");
+    return;
+  }
   pesanKertas(
-    "Di dialog: buka Lainnya → Ukuran kertas = 80 mm (bukan A4) · Margin = Tidak ada · Skala = 100%, lalu Cetak.",
+    "Layanan cetak belum jalan. Klik 'Pasang printer (sekali)', jalankan file-nya, biarkan SIAP — setelah itu Cetak nota tanpa dialog.",
   );
-  const ok = cetakGambarNota(isi);
-  if (!ok) pesanKertas("Gagal menyiapkan struk. Muat ulang halaman lalu coba lagi.");
 }
 
 function Meta({ k, v }: { k: string; v: string }) {
@@ -244,12 +313,29 @@ export default function NotaJualPage() {
       });
   }, [id]);
 
+  const [layananOk, setLayananOk] = useState(false);
+
+  useEffect(() => {
+    let hidup = true;
+    const cek = () => {
+      void layananSiap(2000).then((ok) => {
+        if (hidup) setLayananOk(ok);
+      });
+    };
+    cek();
+    const timer = window.setInterval(cek, 10000);
+    return () => {
+      hidup = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
   useEffect(() => {
     if (!nota || !siapCetak) return;
     const q = new URLSearchParams(window.location.search);
     if (q.get("cetak") !== "1") return;
     const timer = window.setTimeout(() => {
-      cetakNota(
+      void cetakNota(
         bangunIsiEscpos(nota, {
           uang,
           kirim,
@@ -289,18 +375,38 @@ export default function NotaJualPage() {
   return (
     <div>
       <style>{gaya}</style>
-      <button
-        type="button"
-        onClick={() => cetakNota(isiEscpos)}
-        className="no-print mb-1 bg-orange-600 text-white px-4 py-2 rounded-lg text-sm"
-      >
-        Cetak nota
-      </button>
-      <p id="pesan-kertas-nota" className="no-print mb-1 text-xs text-gray-700" />
+      <div className="no-print mb-1 flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => void cetakNota(isiEscpos).then(() => layananSiap(2000).then(setLayananOk))}
+          className="bg-orange-600 text-white px-4 py-2 rounded-lg text-sm"
+        >
+          Cetak nota
+        </button>
+        <a
+          href="/cetak-eppos.bat"
+          download="cetak-eppos.bat"
+          className="rounded-lg border border-orange-600 px-3 py-2 text-sm text-orange-800"
+        >
+          Pasang printer (sekali)
+        </a>
+        <button
+          type="button"
+          onClick={() => void cetakNota(isiEscpos, { paksaDialog: true })}
+          className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-600"
+        >
+          Cadangan dialog
+        </button>
+      </div>
+      <p className={`no-print mb-1 text-xs ${layananOk ? "text-green-700" : "text-amber-800"}`}>
+        {layananOk
+          ? "Printer EPPOS siap — Cetak nota langsung tanpa dialog."
+          : "Belum terpasang: klik Pasang printer (sekali), jalankan file, tunggu SIAP. Dipasang ke Startup Windows."}
+      </p>
+      <p id="pesan-kertas-nota" className="no-print mb-1 text-xs font-medium text-gray-800" />
       <p className="no-print mb-4 text-xs text-gray-500">
-        Cetak nota → di dialog pilih <strong>POS-80</strong>, buka <strong>Lainnya</strong>: ukuran kertas{" "}
-        <strong>80 mm</strong> (bukan A4), Margin <strong>Tidak ada</strong>, Skala <strong>100%</strong>.
-        Setelan di{" "}
+        Cetak standar POS-80 ke EPPOS memakai ESC/POS (lebar penuh, potong pas isi). Dialog Chrome dengan kertas
+        80×210 + Margin Default sering kosong/kepotong — itu bukan cara standar thermal. Setelan toko di{" "}
         <Link href="/pengaturan" className="text-orange-700 underline">
           Data toko
         </Link>
