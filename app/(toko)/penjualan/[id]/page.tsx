@@ -8,15 +8,8 @@ import { useSetelanPos } from "@/components/SetelanPos";
 import { db } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { labelProyek, sisaTagihan } from "@/lib/format";
-import { bangunEscposNota, escposKeBase64, type IsiNotaEscpos } from "@/lib/escpos-nota";
-import {
-  cssDokumenCetak,
-  gayaNotaPos,
-  htmlCetakIframe,
-  lebarHalamanPos,
-  tinggiKertasPos,
-  type SetelanPos,
-} from "@/lib/pos-cetak";
+import { cetakGambarNota, type IsiNotaEscpos } from "@/lib/escpos-nota";
+import { gayaNotaPos, lebarHalamanPos } from "@/lib/pos-cetak";
 import { supabase } from "@/lib/supabase";
 
 type Nota = {
@@ -85,155 +78,15 @@ function Garis() {
   return <div className="garis-nota my-1.5 border-t border-dashed border-gray-500" />;
 }
 
-function ukurTinggiNota(setelan: SetelanPos) {
-  const nota = document.querySelector<HTMLElement>(".nota-pos");
-  if (!nota) return 0;
-  const halaman = lebarHalamanPos(setelan);
-
-  // Ukur di iframe dengan CSS cetak yang sama (tanpa Tailwind halaman app).
-  const iframe = document.createElement("iframe");
-  iframe.setAttribute("aria-hidden", "true");
-  iframe.style.cssText = `position:fixed;left:-10000px;top:0;width:${halaman}mm;height:2000mm;border:0;opacity:0;pointer-events:none;visibility:hidden;`;
-  document.body.appendChild(iframe);
-
-  const dok = iframe.contentDocument;
-  if (!dok) {
-    iframe.remove();
-    return 0;
-  }
-
-  dok.open();
-  dok.write(`<!DOCTYPE html>
-<html lang="id">
-<head>
-<meta charset="utf-8" />
-<style>
-${cssDokumenCetak(setelan, halaman)}
-</style>
-</head>
-<body>
-${nota.outerHTML}
-</body>
-</html>`);
-  dok.close();
-
-  const target = dok.querySelector<HTMLElement>(".nota-pos");
-  const px = target ? target.getBoundingClientRect().height : 0;
-  iframe.remove();
-  return tinggiKertasPos(px, setelan.marginAtas, setelan.marginBawah, halaman);
-}
-
-type StatusLayanan = "cek" | "siap" | "lama" | "mati";
-
-const URL_CETAK = "http://127.0.0.1:47321";
-
 function pesanKertas(teks: string) {
   const pesan = document.getElementById("pesan-kertas-nota");
   if (pesan) pesan.textContent = teks;
 }
 
-/** Form POST top-level — tidak diblokir Chrome seperti fetch ke localhost. */
-function cetakViaForm(dataBase64: string): boolean {
-  try {
-    const form = document.createElement("form");
-    form.method = "POST";
-    form.action = `${URL_CETAK}/cetak`;
-    form.target = "_blank";
-    form.acceptCharset = "UTF-8";
-    form.style.display = "none";
-    const input = document.createElement("input");
-    input.type = "hidden";
-    input.name = "data";
-    input.value = dataBase64;
-    form.appendChild(input);
-    document.body.appendChild(form);
-    form.submit();
-    window.setTimeout(() => form.remove(), 2000);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function cekLayananCetak(ms = 3000): Promise<StatusLayanan> {
-  const batas = new AbortController();
-  const timer = window.setTimeout(() => batas.abort(), ms);
-  try {
-    const respon = await fetch(`${URL_CETAK}/status`, {
-      method: "GET",
-      signal: batas.signal,
-      mode: "cors",
-      cache: "no-store",
-      ...( { targetAddressSpace: "loopback" } as RequestInit),
-    });
-    if (!respon.ok) return "mati";
-    const json = (await respon.json().catch(() => null)) as { cetak?: boolean } | null;
-    if (json?.cetak === true) return "siap";
-    return "lama";
-  } catch {
-    return "mati";
-  } finally {
-    window.clearTimeout(timer);
-  }
-}
-
-function cetakLewatIframe(setelan: SetelanPos, tinggiMm: number) {
-  const nota = document.querySelector<HTMLElement>(".nota-pos");
-  if (!nota) return;
-  const halaman = lebarHalamanPos(setelan);
-  const lama = document.getElementById("iframe-cetak-nota");
-  if (lama) lama.remove();
-
-  const iframe = document.createElement("iframe");
-  iframe.id = "iframe-cetak-nota";
-  iframe.setAttribute("aria-hidden", "true");
-  iframe.style.cssText =
-    "position:fixed;right:0;bottom:0;width:0;height:0;border:0;opacity:0;pointer-events:none;";
-  document.body.appendChild(iframe);
-
-  const dok = iframe.contentDocument;
-  const win = iframe.contentWindow;
-  if (!dok || !win) {
-    iframe.remove();
-    return;
-  }
-
-  dok.open();
-  dok.write(htmlCetakIframe(setelan, nota.outerHTML, tinggiMm || halaman));
-  dok.close();
-
-  const jalankan = () => {
-    try {
-      win.focus();
-      win.print();
-    } finally {
-      window.setTimeout(() => iframe.remove(), 1000);
-    }
-  };
-
-  if (dok.readyState === "complete") jalankan();
-  else iframe.onload = jalankan;
-}
-
-async function cetakNota(isi: IsiNotaEscpos) {
-  const data = escposKeBase64(bangunEscposNota(isi));
-  pesanKertas("Mengirim ke printer… tab baru 'Cetak OK' boleh ditutup.");
-  // Utama: form POST (bypass blokir fetch Chrome ke localhost)
-  const kirim = cetakViaForm(data);
-  if (kirim) {
-    window.setTimeout(() => {
-      void cekLayananCetak(2000).then((s) => {
-        if (s === "siap") pesanKertas("Terkirim ke EPPOS. Cek struk di printer.");
-        else {
-          pesanKertas(
-            "Tab cetak sudah dibuka. Jika error/blank: pastikan jendela PowerShell SIAP terbuka, unduh ulang cetak-eppos.bat, jalankan lagi, lalu Cetak.",
-          );
-        }
-      });
-    }, 600);
-    return;
-  }
-  pesanKertas("Gagal membuka layanan cetak. Jalankan cetak-eppos.bat dulu.");
+function cetakNota(isi: IsiNotaEscpos) {
+  pesanKertas("Dialog cetak: pilih POS-80 / EPPOS · kertas 80 mm · Margin None · Skala 100%.");
+  const ok = cetakGambarNota(isi);
+  if (!ok) pesanKertas("Gagal menyiapkan struk. Muat ulang halaman lalu coba lagi.");
 }
 
 function Meta({ k, v }: { k: string; v: string }) {
@@ -389,32 +242,12 @@ export default function NotaJualPage() {
       });
   }, [id]);
 
-  const [layanan, setLayanan] = useState<StatusLayanan>("cek");
-  const [mencetak, setMencetak] = useState(false);
-
-  useEffect(() => {
-    let hidup = true;
-    const cek = () => {
-      void cekLayananCetak(layanan === "siap" ? 4000 : 15000).then((s) => {
-        if (hidup) setLayanan(s);
-      });
-    };
-    cek();
-    const timer = window.setInterval(cek, 10000);
-    return () => {
-      hidup = false;
-      window.clearInterval(timer);
-    };
-    // sengaja tidak depend ke layanan agar interval stabil
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   useEffect(() => {
     if (!nota || !siapCetak) return;
     const q = new URLSearchParams(window.location.search);
     if (q.get("cetak") !== "1") return;
     const timer = window.setTimeout(() => {
-      void cetakNota(
+      cetakNota(
         bangunIsiEscpos(nota, {
           uang,
           kirim,
@@ -450,77 +283,21 @@ export default function NotaJualPage() {
     cara,
     namaKasir: user?.nama,
   });
-  const labelLayanan =
-    layanan === "siap"
-      ? "Layanan cetak EPPOS: terdeteksi"
-      : layanan === "lama"
-        ? "Layanan lama terdeteksi — tutup kertas-nota.exe, jalankan cetak-eppos.bat"
-        : layanan === "cek"
-          ? "Memeriksa layanan cetak..."
-          : "Jalankan cetak-eppos.bat (jendela SIAP), lalu klik Cetak nota — tab baru akan terbuka";
 
   return (
     <div>
       <style>{gaya}</style>
-      <div className="no-print mb-1 flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          disabled={mencetak}
-          onClick={() => {
-            setMencetak(true);
-            void cetakNota(isiEscpos)
-              .then(() => cekLayananCetak(2500).then(setLayanan))
-              .finally(() => setMencetak(false));
-          }}
-          className="bg-orange-600 text-white px-4 py-2 rounded-lg text-sm disabled:opacity-60"
-        >
-          {mencetak ? "Mengirim..." : "Cetak nota"}
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            window.open(`${URL_CETAK}/`, "_blank", "noopener,noreferrer");
-            pesanKertas("Tab status dibuka. Jika muncul 'SIAP', layanan jalan — kembali ke sini dan Cetak nota.");
-            window.setTimeout(() => void cekLayananCetak(3000).then(setLayanan), 1000);
-          }}
-          className="rounded-lg border border-orange-600 px-3 py-2 text-sm text-orange-800"
-        >
-          Cek layanan
-        </button>
-        <a
-          href="/cetak-eppos.bat"
-          download="cetak-eppos.bat"
-          className="rounded-lg border border-orange-600 px-3 py-2 text-sm text-orange-800"
-        >
-          Unduh cetak-eppos.bat
-        </a>
-        <button
-          type="button"
-          onClick={() => {
-            const mm = ukurTinggiNota(setelan);
-            pesanKertas("Cadangan dialog Chrome — sering kepotong di EPPOS.");
-            cetakLewatIframe(setelan, mm);
-          }}
-          className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-600"
-        >
-          Cadangan dialog
-        </button>
-      </div>
-      <p
-        className={`no-print mb-1 text-xs ${
-          layanan === "siap" ? "text-green-700" : layanan === "cek" ? "text-gray-500" : "text-amber-800"
-        }`}
+      <button
+        type="button"
+        onClick={() => cetakNota(isiEscpos)}
+        className="no-print mb-1 bg-orange-600 text-white px-4 py-2 rounded-lg text-sm"
       >
-        {labelLayanan}
-      </p>
-      <p id="pesan-kertas-nota" className="no-print mb-1 text-xs font-medium text-gray-800" />
+        Cetak nota
+      </button>
+      <p id="pesan-kertas-nota" className="no-print mb-1 text-xs text-gray-700" />
       <p className="no-print mb-4 text-xs text-gray-500">
-        1) Unduh &amp; jalankan{" "}
-        <a href="/cetak-eppos.bat" download className="text-orange-700 underline">
-          cetak-eppos.bat
-        </a>{" "}
-        (biarkan SIAP). 2) Klik <strong>Cetak nota</strong> — tab baru mengirim ke printer (bukan dialog
-        Chrome). 3) Jika tab error, klik <strong>Cek layanan</strong>. Setelan di{" "}
+        Klik Cetak nota → dialog Chrome → pilih <strong>POS-80 / EPPOS</strong>, kertas{" "}
+        <strong>80 mm</strong>, Margin <strong>None</strong>, Skala <strong>100%</strong>. Setelan di{" "}
         <Link href="/pengaturan" className="text-orange-700 underline">
           Data toko
         </Link>

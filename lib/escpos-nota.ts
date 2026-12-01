@@ -1,9 +1,11 @@
-/** Builder ESC/POS untuk printer thermal EPPOS 80 mm (Font A = 48 kolom). */
+/** Builder struk 80 mm (48 kolom) — ESC/POS dan cetak gambar browser. */
 
 const COL = 48;
 
+/** Lebar titik printer thermal 80 mm @ 203 dpi. */
+export const LEBAR_TITIK_80MM = 576;
+
 function enc(teks: string): number[] {
-  // Printer thermal umum: Latin-1 / CP437 subset. Karakter non-Latin diganti '?'.
   const out: number[] = [];
   for (let i = 0; i < teks.length; i++) {
     const c = teks.charCodeAt(i);
@@ -39,6 +41,12 @@ function kiriKanan(kiri: string, kanan: string, lebar = COL): string {
   return k + " ".repeat(lebar - k.length - kananAman.length) + kananAman;
 }
 
+function tengah(teks: string, lebar = COL): string {
+  const t = teks.length > lebar ? teks.slice(0, lebar) : teks;
+  const pad = Math.floor((lebar - t.length) / 2);
+  return " ".repeat(pad) + t + " ".repeat(lebar - pad - t.length);
+}
+
 export type IsiNotaEscpos = {
   namaToko?: string;
   alamat?: string | null;
@@ -69,7 +77,168 @@ export type IsiNotaEscpos = {
   ig?: string | null;
 };
 
-/** Byte ESC/POS siap kirim ke printer. */
+export type BarisNota = { teks: string; tebal?: boolean };
+
+/** Baris teks 48 kolom — dipakai ESC/POS dan cetak gambar. */
+export function bangunBarisNota(isi: IsiNotaEscpos): BarisNota[] {
+  const out: BarisNota[] = [];
+  const add = (teks: string, tebal = false) => out.push({ teks, tebal });
+
+  add(tengah(isi.namaToko || "Toko Bekon"), true);
+  if (isi.alamat?.trim()) potong(isi.alamat.trim()).forEach((l) => add(tengah(l)));
+  if (isi.telepon?.trim()) add(tengah(`WA/Telp: ${isi.telepon.trim()}`));
+  add(garis("="));
+  add(kiriKanan("No. Nota", isi.nomor));
+  add(kiriKanan("Tanggal", isi.tanggal));
+  if (isi.kasir) add(kiriKanan("Kasir", isi.kasir));
+  add(kiriKanan("Pelanggan", isi.pelanggan));
+  if (isi.hp) add(kiriKanan("HP", isi.hp));
+  if (isi.proyek) {
+    potong(`Proyek: ${isi.proyek}`).forEach((l, i) => add(i === 0 ? l : `  ${l}`));
+  }
+  if (isi.kirimLabel && isi.kirimNilai) add(kiriKanan(isi.kirimLabel, isi.kirimNilai));
+  add(garis("-"));
+
+  for (const it of isi.item) {
+    potong(it.nama).forEach((l) => add(l));
+    add(kiriKanan(`  ${it.qty} x ${it.harga}`, it.jumlah));
+  }
+
+  add(garis("-"));
+  add(`brg = ${isi.brg}    qty = ${isi.qty}`);
+  if (isi.subtotal) add(kiriKanan("Subtotal", isi.subtotal));
+  if (isi.diskon) add(kiriKanan("Diskon", isi.diskon));
+  if (isi.retur) add(kiriKanan("Retur", isi.retur));
+  add(garis("="));
+  add(kiriKanan("TOTAL", isi.total), true);
+  if (isi.bayar) add(kiriKanan(isi.bayarLabel || "Bayar", isi.bayar));
+  if (isi.kembali != null && isi.kembali !== "") add(kiriKanan("Kembali", isi.kembali));
+  if (isi.jatuhTempo) add(kiriKanan("Jatuh tempo", isi.jatuhTempo));
+  if (isi.sisa) add(kiriKanan("Sisa", isi.sisa));
+  if (isi.catatan?.trim()) {
+    add(garis("-"));
+    potong(isi.catatan.trim()).forEach((l) => add(l));
+  }
+  if (isi.ucapan || isi.catatanToko || isi.ig) {
+    add(garis("-"));
+    if (isi.ucapan?.trim()) potong(isi.ucapan.trim()).forEach((l) => add(tengah(l)));
+    if (isi.catatanToko?.trim()) potong(isi.catatanToko.trim()).forEach((l) => add(tengah(l)));
+    if (isi.ig?.trim()) {
+      const ig = isi.ig.trim().startsWith("@") ? isi.ig.trim() : `@${isi.ig.trim()}`;
+      add(tengah(`IG: ${ig}`));
+    }
+  }
+
+  return out;
+}
+
+/** Gambar PNG struk penuh 80 mm — untuk dialog print Chrome biasa. */
+export function bangunGambarNota(isi: IsiNotaEscpos): string {
+  const baris = bangunBarisNota(isi);
+  const colW = LEBAR_TITIK_80MM / COL;
+  const lineH = 22;
+  const padY = 8;
+  const tinggi = padY * 2 + baris.length * lineH + 12;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = LEBAR_TITIK_80MM;
+  canvas.height = Math.max(tinggi, lineH * 4);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return "";
+
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = "#000000";
+  ctx.textBaseline = "top";
+
+  let y = padY;
+  for (const b of baris) {
+    const size = b.tebal ? 17 : 15;
+    ctx.font = `${b.tebal ? "700" : "400"} ${size}px "Courier New", Courier, monospace`;
+    // Gambar per karakter agar lebar tepat 48 kolom mengisi 576 px
+    const teks = b.teks.padEnd(COL).slice(0, COL);
+    for (let i = 0; i < COL; i++) {
+      const ch = teks[i] ?? " ";
+      if (ch !== " ") ctx.fillText(ch, i * colW, y);
+    }
+    y += lineH;
+  }
+
+  return canvas.toDataURL("image/png");
+}
+
+/** Buka dialog print Chrome dengan gambar 80 mm (tanpa layanan lokal). */
+export function cetakGambarNota(isi: IsiNotaEscpos) {
+  const src = bangunGambarNota(isi);
+  if (!src) return false;
+
+  const lama = document.getElementById("iframe-cetak-nota");
+  if (lama) lama.remove();
+
+  const iframe = document.createElement("iframe");
+  iframe.id = "iframe-cetak-nota";
+  iframe.setAttribute("aria-hidden", "true");
+  // Harus punya ukuran nyata agar Chrome tidak mengecilkan halaman
+  iframe.style.cssText =
+    "position:fixed;left:0;top:0;width:80mm;height:100vh;border:0;opacity:0;pointer-events:none;z-index:-1;";
+  document.body.appendChild(iframe);
+
+  const dok = iframe.contentDocument;
+  const win = iframe.contentWindow;
+  if (!dok || !win) {
+    iframe.remove();
+    return false;
+  }
+
+  dok.open();
+  dok.write(`<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8" />
+<title>Nota</title>
+<style>
+@page { size: 80mm auto; margin: 0; }
+html, body {
+  margin: 0 !important;
+  padding: 0 !important;
+  width: 80mm !important;
+  background: #fff !important;
+}
+img {
+  display: block;
+  width: 80mm !important;
+  max-width: 80mm !important;
+  height: auto !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  image-rendering: pixelated;
+}
+</style>
+</head>
+<body>
+<img id="struk" src="${src}" width="576" alt="Nota" />
+</body>
+</html>`);
+  dok.close();
+
+  const jalankan = () => {
+    try {
+      win.focus();
+      win.print();
+    } finally {
+      window.setTimeout(() => iframe.remove(), 1500);
+    }
+  };
+
+  const img = dok.getElementById("struk") as HTMLImageElement | null;
+  if (img && !img.complete) img.onload = jalankan;
+  else if (dok.readyState === "complete") jalankan();
+  else iframe.onload = jalankan;
+
+  return true;
+}
+
+/** Byte ESC/POS siap kirim ke printer (opsional / advanced). */
 export function bangunEscposNota(isi: IsiNotaEscpos): Uint8Array {
   const b: number[] = [];
   const push = (...n: number[]) => b.push(...n);
@@ -79,69 +248,17 @@ export function bangunEscposNota(isi: IsiNotaEscpos): Uint8Array {
     push(10);
   };
 
-  // Init
   push(0x1b, 0x40);
-  // Code page PC437
   push(0x1b, 0x74, 0x00);
-  // Center
-  push(0x1b, 0x61, 0x01);
-  push(0x1b, 0x45, 0x01); // bold
-  baris(isi.namaToko || "Toko Bekon");
-  push(0x1b, 0x45, 0x00);
-  if (isi.alamat?.trim()) potong(isi.alamat.trim()).forEach((l) => baris(l));
-  if (isi.telepon?.trim()) baris(`WA/Telp: ${isi.telepon.trim()}`);
-  // Left
-  push(0x1b, 0x61, 0x00);
-  baris(garis("="));
-  baris(kiriKanan("No. Nota", isi.nomor));
-  baris(kiriKanan("Tanggal", isi.tanggal));
-  if (isi.kasir) baris(kiriKanan("Kasir", isi.kasir));
-  baris(kiriKanan("Pelanggan", isi.pelanggan));
-  if (isi.hp) baris(kiriKanan("HP", isi.hp));
-  if (isi.proyek) {
-    potong(`Proyek: ${isi.proyek}`).forEach((l, i) => baris(i === 0 ? l : `  ${l}`));
-  }
-  if (isi.kirimLabel && isi.kirimNilai) baris(kiriKanan(isi.kirimLabel, isi.kirimNilai));
-  baris(garis("-"));
 
-  for (const it of isi.item) {
-    potong(it.nama).forEach((l) => baris(l));
-    baris(kiriKanan(`  ${it.qty} x ${it.harga}`, it.jumlah));
+  for (const row of bangunBarisNota(isi)) {
+    if (row.tebal) push(0x1b, 0x45, 0x01);
+    baris(row.teks);
+    if (row.tebal) push(0x1b, 0x45, 0x00);
   }
 
-  baris(garis("-"));
-  baris(`brg = ${isi.brg}    qty = ${isi.qty}`);
-  if (isi.subtotal) baris(kiriKanan("Subtotal", isi.subtotal));
-  if (isi.diskon) baris(kiriKanan("Diskon", isi.diskon));
-  if (isi.retur) baris(kiriKanan("Retur", isi.retur));
-  baris(garis("="));
-  push(0x1b, 0x45, 0x01);
-  baris(kiriKanan("TOTAL", isi.total));
-  push(0x1b, 0x45, 0x00);
-  if (isi.bayar) baris(kiriKanan(isi.bayarLabel || "Bayar", isi.bayar));
-  if (isi.kembali != null && isi.kembali !== "") baris(kiriKanan("Kembali", isi.kembali));
-  if (isi.jatuhTempo) baris(kiriKanan("Jatuh tempo", isi.jatuhTempo));
-  if (isi.sisa) baris(kiriKanan("Sisa", isi.sisa));
-  if (isi.catatan?.trim()) {
-    baris(garis("-"));
-    potong(isi.catatan.trim()).forEach((l) => baris(l));
-  }
-  if (isi.ucapan || isi.catatanToko || isi.ig) {
-    baris(garis("-"));
-    push(0x1b, 0x61, 0x01); // center — cukup perintah printer, tanpa padding spasi
-    if (isi.ucapan?.trim()) potong(isi.ucapan.trim()).forEach((l) => baris(l));
-    if (isi.catatanToko?.trim()) potong(isi.catatanToko.trim()).forEach((l) => baris(l));
-    if (isi.ig?.trim()) {
-      const ig = isi.ig.trim().startsWith("@") ? isi.ig.trim() : `@${isi.ig.trim()}`;
-      baris(`IG: ${ig}`);
-    }
-    push(0x1b, 0x61, 0x00);
-  }
-
-  // Feed singkat + potong sebagian (hindari sisa kosong panjang)
   push(10, 10);
   push(0x1d, 0x56, 0x01);
-
   return Uint8Array.from(b);
 }
 
