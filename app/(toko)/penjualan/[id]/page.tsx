@@ -8,7 +8,7 @@ import { useSetelanPos } from "@/components/SetelanPos";
 import { db } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { labelProyek, sisaTagihan } from "@/lib/format";
-import { cetakGambarNota, type IsiNotaEscpos } from "@/lib/escpos-nota";
+import { cetakGambarNota, siapkanStruk, type IsiNotaEscpos } from "@/lib/escpos-nota";
 import { gayaNotaPos, lebarHalamanPos } from "@/lib/pos-cetak";
 import { supabase } from "@/lib/supabase";
 
@@ -85,8 +85,9 @@ function pesanKertas(teks: string) {
 
 /** Cetak live dari situs — dialog Chrome ke EPPOS (tanpa 127.0.0.1 / bat). */
 function cetakNota(isi: IsiNotaEscpos) {
+  const siap = siapkanStruk(isi);
   pesanKertas(
-    "Dialog cetak: POS-80 · kertas ZPrinter 80×210 · Margin = Tidak ada · Skala = 100%, lalu Cetak.",
+    `Di dialog cetak pilih: Tujuan POS-80 · Ukuran kertas "${siap?.namaForm ?? "Nota 210"}" · Margin: Tidak ada · Skala: Default, lalu Cetak.`,
   );
   const ok = cetakGambarNota(isi);
   if (!ok) pesanKertas("Gagal menyiapkan struk. Muat ulang halaman.");
@@ -126,6 +127,7 @@ function bangunIsiEscpos(
     profil: Profil | null;
     cara: string;
     namaKasir?: string | null;
+    lebar?: 58 | 80;
   },
 ): IsiNotaEscpos {
   const retur = nota.retur_penjualan.reduce((s, r) => s + Number(r.total), 0);
@@ -138,6 +140,7 @@ function bangunIsiEscpos(
   const subtotal = Number(nota.total) || nota.penjualan_item.reduce((s, item) => s + Number(item.subtotal), 0);
   const kirim = ekstra.kirim;
   return {
+    lebar: ekstra.lebar === 58 ? 58 : 80,
     namaToko: "Toko Bekon",
     alamat: ekstra.profil?.alamat,
     telepon: ekstra.profil?.telepon,
@@ -257,6 +260,7 @@ export default function NotaJualPage() {
           profil,
           cara,
           namaKasir: user?.nama,
+          lebar: setelan.lebar,
         }),
       );
       q.delete("cetak");
@@ -264,7 +268,7 @@ export default function NotaJualPage() {
       window.history.replaceState(null, "", `${window.location.pathname}${sisaQuery ? `?${sisaQuery}` : ""}`);
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [nota, siapCetak, uang, kirim, profil, cara, user?.nama]);
+  }, [nota, siapCetak, uang, kirim, profil, cara, user?.nama, setelan.lebar]);
 
   if (!nota) return <p className="text-sm text-gray-500">Memuat nota...</p>;
   const retur = nota.retur_penjualan.reduce((s, r) => s + Number(r.total), 0);
@@ -285,6 +289,7 @@ export default function NotaJualPage() {
     profil,
     cara,
     namaKasir: user?.nama,
+    lebar: setelan.lebar,
   });
 
   return (
@@ -299,9 +304,9 @@ export default function NotaJualPage() {
       </button>
       <p id="pesan-kertas-nota" className="no-print mb-1 text-xs text-gray-700" />
       <p className="no-print mb-4 text-xs text-gray-500">
-        Langsung dari situs (tanpa program lokal). Di dialog: <strong>POS-80</strong>, kertas{" "}
-        <strong>ZPrinter 80×210</strong>, Margin <strong>Tidak ada</strong> (bukan Default), Skala{" "}
-        <strong>100%</strong>. Setelan di{" "}
+        Langsung dari situs (tanpa program lokal). Di dialog: <strong>POS-80</strong>, Ukuran kertas{" "}
+        <strong>Nota NN</strong> sesuai pesan yang muncul setelah klik Cetak nota, Margin <strong>Tidak ada</strong>, Skala{" "}
+        <strong>Default</strong>. Kertas lebih panjang = sisa kosong di bawah; lebih pendek = nota dikecilkan. Setelan di{" "}
         <Link href="/pengaturan" className="text-orange-700 underline">
           Data toko
         </Link>

@@ -1,3 +1,5 @@
+import { gambarStruk } from "@/lib/struk-gambar";
+
 /** Builder struk 80 mm (48 kolom) — ESC/POS dan cetak gambar browser. */
 
 const COL = 48;
@@ -48,6 +50,8 @@ function tengah(teks: string, lebar = COL): string {
 }
 
 export type IsiNotaEscpos = {
+  /** Lebar roll kertas. Bawaan 80. */
+  lebar?: 58 | 80;
   namaToko?: string;
   alamat?: string | null;
   telepon?: string | null;
@@ -167,18 +171,33 @@ export function bangunGambarNota(isi: IsiNotaEscpos): { src: string; tinggiMm: n
   return { src: canvas.toDataURL("image/png"), tinggiMm };
 }
 
+/** Tinggi form kertas "Nota NN" (80 x NN mm) yang sudah dibuat di driver Windows. */
+export const TINGGI_FORM_NOTA = [60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200, 210, 297];
+
+/** Siapkan halaman cetak: lebar & tinggi (mm) + gambar struk. */
+export function siapkanStruk(isi: IsiNotaEscpos) {
+  const kanvas = gambarStruk(isi);
+  if (!kanvas) return null;
+  const lebar = isi.lebar === 58 ? 58 : 80;
+  const area = lebar === 58 ? 48 : 72; // lebar kepala cetak
+  const tinggiIsi = (kanvas.height / kanvas.width) * area + 3;
+  const formTinggi = TINGGI_FORM_NOTA.find((t) => t >= tinggiIsi) ?? Math.ceil(tinggiIsi);
+  return { kanvas, lebar, area, formTinggi, namaForm: `Nota ${formTinggi}` };
+}
+
 /**
- * Cetak live via dialog Chrome — cocok driver EPPOS ZPrinter Paper 80×210 mm.
- * Tanpa layanan lokal / 127.0.0.1.
+ * Cetak live via dialog Chrome — tanpa program lokal.
+ * Ukuran halaman (@page) = 80 x tinggi form "Nota NN" terdekat di atas tinggi struk,
+ * supaya Chrome tidak mengecilkan isi (penyebab sisi kanan kosong).
  */
 export function cetakGambarNota(isi: IsiNotaEscpos) {
-  const gambar = bangunGambarNota(isi);
-  if (!gambar) return false;
-  const { src } = gambar;
-
-  // Form kertas di Windows: ZPrinter Paper (80 x 210mm)
-  const W = 80;
-  const H = 210;
+  const siap = siapkanStruk(isi);
+  if (!siap) return false;
+  const { kanvas, lebar, area, formTinggi } = siap;
+  const src = kanvas.toDataURL("image/png");
+  const W = lebar;
+  const H = formTinggi;
+  const tepi = (W - area) / 2;
 
   const lama = document.getElementById("iframe-cetak-nota");
   if (lama) lama.remove();
@@ -202,7 +221,7 @@ export function cetakGambarNota(isi: IsiNotaEscpos) {
 <html lang="id">
 <head>
 <meta charset="utf-8" />
-<title>Nota POS-80</title>
+<title>Nota</title>
 <style>
 @page { size: ${W}mm ${H}mm; margin: 0 !important; }
 html, body {
@@ -216,17 +235,17 @@ html, body {
 }
 .struk {
   display: block;
-  width: 76mm !important;
-  max-width: 76mm !important;
+  width: ${area}mm !important;
+  max-width: ${area}mm !important;
   height: auto !important;
-  margin: 2mm 2mm 0 2mm !important;
+  margin: 1mm ${tepi}mm 0 ${tepi}mm !important;
   padding: 0 !important;
   image-rendering: pixelated;
 }
 </style>
 </head>
 <body>
-<img class="struk" id="struk" src="${src}" width="576" alt="Nota" />
+<img class="struk" id="struk" src="${src}" width="${kanvas.width}" alt="Nota" />
 </body>
 </html>`);
   dok.close();
