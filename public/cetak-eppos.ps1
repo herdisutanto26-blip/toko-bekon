@@ -215,16 +215,21 @@ while ($listener.IsListening) {
         Write-Json $ctx 200 @{ ok = $true; lebar = 80; printer = 'eppos'; cetak = $true; nama = $Printer }
         continue
       }
-      # Halaman status — buka dari Chrome lewat tombol Hubungkan
+      $okCetak = $req.Url.Query -match 'ok=1'
+      $judul = if ($okCetak) { 'Cetak berhasil' } else { 'Cetak EPPOS' }
+      $pesanUtama = if ($okCetak) {
+        'Cetak berhasil dikirim ke printer. Tab/halaman ini boleh ditutup.'
+      } else {
+        'SIAP — layanan cetak EPPOS jalan.'
+      }
       $html = @"
 <!DOCTYPE html>
-<html lang="id"><head><meta charset="utf-8"/><title>Cetak EPPOS</title>
+<html lang="id"><head><meta charset="utf-8"/><title>$judul</title>
 <style>body{font-family:sans-serif;padding:24px;max-width:32rem} .ok{color:#047857;font-size:1.25rem;font-weight:700}</style>
 </head><body>
-<p class="ok">SIAP — layanan cetak EPPOS jalan.</p>
+<p class="ok">$pesanUtama</p>
 <p>Printer: <b>$Printer</b></p>
-<p>Kembali ke tab Toko Bekon, lalu klik <b>Cetak nota</b>.</p>
-<p>Tab ini boleh ditutup.</p>
+<p>Kembali ke tab Toko Bekon.</p>
 </body></html>
 "@
       Write-Html $ctx 200 $html
@@ -288,14 +293,11 @@ while ($listener.IsListening) {
     if ($ok) {
       Write-Host ("cetak ok " + $bytes.Length + " byte")
       if ($inginHtml) {
-        Write-Html $ctx 200 @"
-<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"/><title>Cetak OK</title>
-<script>setTimeout(function(){ window.close(); }, 800);</script>
-</head><body style="font-family:sans-serif;padding:24px">
-<p style="color:#047857;font-weight:700">Cetak terkirim ke $Printer.</p>
-<p>Tab ini bisa ditutup. Kembali ke Toko Bekon.</p>
-</body></html>
-"@
+        # Redirect ke halaman sukses — hindari tab "menolak terhubung" di Chrome
+        $ctx.Response.StatusCode = 302
+        Set-Cors $ctx.Response
+        $ctx.Response.RedirectLocation = "http://127.0.0.1:$Port/?ok=1"
+        $ctx.Response.Close()
       } else {
         Write-Json $ctx 200 @{ ok = $true }
       }

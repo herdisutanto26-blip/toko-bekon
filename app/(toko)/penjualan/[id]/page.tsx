@@ -90,14 +90,29 @@ function pesanKertas(teks: string) {
   if (pesan) pesan.textContent = teks;
 }
 
-/** Cetak standar POS-80: ESC/POS mentah ke EPPOS (form POST, tanpa dialog Chrome). */
+/** Frame tersembunyi — hindari tab Chrome "tidak dapat dijangkau". */
+function pastikanFrameCetak() {
+  let frame = document.getElementById("toko-frame-cetak") as HTMLIFrameElement | null;
+  if (!frame) {
+    frame = document.createElement("iframe");
+    frame.id = "toko-frame-cetak";
+    frame.name = "toko-frame-cetak";
+    frame.setAttribute("aria-hidden", "true");
+    frame.style.cssText = "position:fixed;width:0;height:0;border:0;left:-9999px;top:0;opacity:0;";
+    document.body.appendChild(frame);
+  }
+  return frame;
+}
+
+/** Cetak standar POS-80: ESC/POS mentah ke EPPOS (form POST). */
 function cetakEscposLangsung(isi: IsiNotaEscpos): boolean {
   try {
+    pastikanFrameCetak();
     const data = escposKeBase64(bangunEscposNota(isi));
     const form = document.createElement("form");
     form.method = "POST";
     form.action = `${URL_CETAK}/cetak`;
-    form.target = "_blank";
+    form.target = "toko-frame-cetak";
     form.acceptCharset = "UTF-8";
     form.style.display = "none";
     const input = document.createElement("input");
@@ -150,14 +165,18 @@ async function cetakNota(isi: IsiNotaEscpos, opsi?: { paksaDialog?: boolean }) {
     return;
   }
 
-  const siap = await layananSiap(2000);
-  if (siap) {
-    pesanKertas("Terkirim ke printer EPPOS (cetak langsung). Tab 'Cetak OK' boleh ditutup.");
-    return;
-  }
-  pesanKertas(
-    "Layanan cetak belum jalan. Klik 'Pasang printer (sekali)', jalankan file-nya, biarkan SIAP — setelah itu Cetak nota tanpa dialog.",
-  );
+  // Log "cetak ok" di jendela PowerShell = berhasil; jangan panik jika sempat ada tab error.
+  window.setTimeout(() => {
+    void layananSiap(1500).then((siap) => {
+      if (siap) {
+        pesanKertas("Terkirim ke printer EPPOS. Cek struk di printer — abaikan tab error jika ada, tutup saja.");
+      } else {
+        pesanKertas(
+          "Jika struk sudah keluar, cetak berhasil. Jika belum: pastikan jendela SIAP terbuka, lalu Cetak lagi.",
+        );
+      }
+    });
+  }, 400);
 }
 
 function Meta({ k, v }: { k: string; v: string }) {
