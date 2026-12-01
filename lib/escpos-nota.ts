@@ -133,18 +133,18 @@ export function bangunBarisNota(isi: IsiNotaEscpos): BarisNota[] {
 }
 
 /** Gambar PNG struk penuh 80 mm — untuk dialog print Chrome biasa. */
-export function bangunGambarNota(isi: IsiNotaEscpos): string {
+export function bangunGambarNota(isi: IsiNotaEscpos): { src: string; tinggiMm: number } | null {
   const baris = bangunBarisNota(isi);
   const colW = LEBAR_TITIK_80MM / COL;
-  const lineH = 22;
-  const padY = 8;
-  const tinggi = padY * 2 + baris.length * lineH + 12;
+  const lineH = 20;
+  const padY = 6;
+  const tinggiPx = padY * 2 + baris.length * lineH + 8;
 
   const canvas = document.createElement("canvas");
   canvas.width = LEBAR_TITIK_80MM;
-  canvas.height = Math.max(tinggi, lineH * 4);
+  canvas.height = Math.max(tinggiPx, lineH * 4);
   const ctx = canvas.getContext("2d");
-  if (!ctx) return "";
+  if (!ctx) return null;
 
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -153,24 +153,26 @@ export function bangunGambarNota(isi: IsiNotaEscpos): string {
 
   let y = padY;
   for (const b of baris) {
-    const size = b.tebal ? 17 : 15;
+    const size = b.tebal ? 16 : 14;
     ctx.font = `${b.tebal ? "700" : "400"} ${size}px "Courier New", Courier, monospace`;
-    // Gambar per karakter agar lebar tepat 48 kolom mengisi 576 px
     const teks = b.teks.padEnd(COL).slice(0, COL);
     for (let i = 0; i < COL; i++) {
       const ch = teks[i] ?? " ";
-      if (ch !== " ") ctx.fillText(ch, i * colW, y);
+      if (ch !== " ") ctx.fillText(ch, Math.round(i * colW), y);
     }
     y += lineH;
   }
 
-  return canvas.toDataURL("image/png");
+  // Tinggi kertas = proporsi lebar 80 mm (agar @page tidak jadi A4)
+  const tinggiMm = Math.max(40, Math.round((canvas.height / LEBAR_TITIK_80MM) * 80 * 10) / 10);
+  return { src: canvas.toDataURL("image/png"), tinggiMm };
 }
 
 /** Buka dialog print Chrome dengan gambar 80 mm (tanpa layanan lokal). */
 export function cetakGambarNota(isi: IsiNotaEscpos) {
-  const src = bangunGambarNota(isi);
-  if (!src) return false;
+  const gambar = bangunGambarNota(isi);
+  if (!gambar) return false;
+  const { src, tinggiMm } = gambar;
 
   const lama = document.getElementById("iframe-cetak-nota");
   if (lama) lama.remove();
@@ -178,9 +180,7 @@ export function cetakGambarNota(isi: IsiNotaEscpos) {
   const iframe = document.createElement("iframe");
   iframe.id = "iframe-cetak-nota";
   iframe.setAttribute("aria-hidden", "true");
-  // Harus punya ukuran nyata agar Chrome tidak mengecilkan halaman
-  iframe.style.cssText =
-    "position:fixed;left:0;top:0;width:80mm;height:100vh;border:0;opacity:0;pointer-events:none;z-index:-1;";
+  iframe.style.cssText = `position:fixed;left:0;top:0;width:80mm;height:${tinggiMm}mm;border:0;opacity:0;pointer-events:none;z-index:-1;`;
   document.body.appendChild(iframe);
 
   const dok = iframe.contentDocument;
@@ -197,20 +197,18 @@ export function cetakGambarNota(isi: IsiNotaEscpos) {
 <meta charset="utf-8" />
 <title>Nota</title>
 <style>
-@page { size: 80mm auto; margin: 0; }
+@page { size: 80mm ${tinggiMm}mm; margin: 0; }
+* { margin: 0; padding: 0; box-sizing: border-box; }
 html, body {
-  margin: 0 !important;
-  padding: 0 !important;
   width: 80mm !important;
+  height: ${tinggiMm}mm !important;
+  overflow: hidden !important;
   background: #fff !important;
 }
 img {
   display: block;
   width: 80mm !important;
-  max-width: 80mm !important;
   height: auto !important;
-  margin: 0 !important;
-  padding: 0 !important;
   image-rendering: pixelated;
 }
 </style>
@@ -226,7 +224,7 @@ img {
       win.focus();
       win.print();
     } finally {
-      window.setTimeout(() => iframe.remove(), 1500);
+      window.setTimeout(() => iframe.remove(), 2000);
     }
   };
 

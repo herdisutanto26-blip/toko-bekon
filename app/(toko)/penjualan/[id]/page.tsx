@@ -84,7 +84,9 @@ function pesanKertas(teks: string) {
 }
 
 function cetakNota(isi: IsiNotaEscpos) {
-  pesanKertas("Dialog cetak: pilih POS-80 / EPPOS · kertas 80 mm · Margin None · Skala 100%.");
+  pesanKertas(
+    "Di dialog: buka Lainnya → Ukuran kertas = 80 mm (bukan A4) · Margin = Tidak ada · Skala = 100%, lalu Cetak.",
+  );
   const ok = cetakGambarNota(isi);
   if (!ok) pesanKertas("Gagal menyiapkan struk. Muat ulang halaman lalu coba lagi.");
 }
@@ -296,8 +298,9 @@ export default function NotaJualPage() {
       </button>
       <p id="pesan-kertas-nota" className="no-print mb-1 text-xs text-gray-700" />
       <p className="no-print mb-4 text-xs text-gray-500">
-        Klik Cetak nota → dialog Chrome → pilih <strong>POS-80 / EPPOS</strong>, kertas{" "}
-        <strong>80 mm</strong>, Margin <strong>None</strong>, Skala <strong>100%</strong>. Setelan di{" "}
+        Cetak nota → di dialog pilih <strong>POS-80</strong>, buka <strong>Lainnya</strong>: ukuran kertas{" "}
+        <strong>80 mm</strong> (bukan A4), Margin <strong>Tidak ada</strong>, Skala <strong>100%</strong>.
+        Setelan di{" "}
         <Link href="/pengaturan" className="text-orange-700 underline">
           Data toko
         </Link>
