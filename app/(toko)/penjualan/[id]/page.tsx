@@ -76,10 +76,10 @@ function Garis() {
 
 const GAYA_NOTA = `
 .nota-pos {
-  width: 80mm !important;
-  max-width: 80mm !important;
+  width: 72mm !important;
+  max-width: 72mm !important;
   margin: 0 auto !important;
-  padding: 1mm 4mm 0 6mm !important;
+  padding: 0 13mm !important;
   box-sizing: border-box !important;
   border: none !important;
   border-radius: 0 !important;
@@ -87,7 +87,7 @@ const GAYA_NOTA = `
   background: #fff !important;
   color: #000 !important;
   font-family: Arial, Helvetica, sans-serif !important;
-  font-size: 12.5px !important;
+  font-size: 11.5px !important;
   font-weight: 400 !important;
   line-height: 1.15 !important;
   letter-spacing: 0 !important;
@@ -122,10 +122,6 @@ const GAYA_NOTA = `
 }
 `.trim();
 
-function lebarAktif() {
-  return 80;
-}
-
 function tinggiNota(px: number) {
   const isi = Math.ceil((px * 25.4) / 96);
   if (isi > 200) return isi <= 210 ? 210 : 297;
@@ -139,7 +135,7 @@ function tulisTinggiKertas(mm: number) {
     slot.id = "ukuran-kertas-nota";
   }
   document.body.appendChild(slot);
-  slot.textContent = `@media print { @page { size: ${lebarAktif()}mm ${mm}mm; margin: 0; } }`;
+  slot.textContent = `@media print { @page { size: 72mm ${mm}mm; margin: 0; } }`;
 }
 
 function ukurNota() {
@@ -149,7 +145,7 @@ function ukurNota() {
   salin.classList.remove("nota-pos");
   salin.classList.add("nota-ukur");
   salin.setAttribute("aria-hidden", "true");
-  salin.style.cssText = `position:fixed;left:0;top:0;width:${lebarAktif()}mm;visibility:hidden;pointer-events:none;`;
+  salin.style.cssText = "position:fixed;left:0;top:0;width:72mm;visibility:hidden;pointer-events:none;";
   document.body.appendChild(salin);
   const px = salin.getBoundingClientRect().height;
   salin.remove();
@@ -343,7 +339,7 @@ export default function NotaJualPage() {
           html:has(.nota-pos) main,
           html:has(.nota-pos) main > div {
             display: block !important;
-            width: 80mm !important;
+            width: 72mm !important;
             height: auto !important;
             min-height: 0 !important;
             max-height: none !important;
