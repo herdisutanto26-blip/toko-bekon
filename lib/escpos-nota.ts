@@ -1,4 +1,5 @@
 import { LOGO_BIRU, LOGO_H, LOGO_ORANYE, LOGO_W } from "@/lib/logo";
+import { gambarStruk } from "@/lib/struk-gambar";
 
 /** Builder struk thermal 58 mm (32 kolom) / 80 mm (48 kolom) — ESC/POS dan cetak gambar browser. */
 
@@ -264,14 +265,15 @@ export function bangunGambarNota(isi: IsiNotaEscpos): { src: string; tinggiMm: n
  * tepi kertas yang memang tidak tersentuh kepala printer.
  */
 export function cetakGambarNota(isi: IsiNotaEscpos) {
-  const gambar = bangunGambarNota(isi);
-  if (!gambar) return false;
-  const { src, tinggiMm } = gambar;
+  const kanvas = gambarStruk(isi);
+  if (!kanvas) return false;
+  const src = kanvas.toDataURL("image/png");
   const lebar: LebarRoll = isi.lebar === 58 ? 58 : 80;
   const area = areaCetakMm(lebar);
+  const tinggiMm = (kanvas.height / titikRoll(lebar)) * area;
   const halamanW = lebar;
-  // 80 mm: 210 mm = form driver "ZPrinter Paper (80 x 210mm)". 58 mm: setinggi struk.
-  const halamanH = lebar === 80 && tinggiMm + 8 <= 210 ? 210 : Math.ceil(tinggiMm + 8);
+  // Tinggi halaman = tinggi isi (+ sedikit), bukan 210 mm.
+  const halamanH = Math.ceil(tinggiMm + 4);
   const tepi = (lebar - area) / 2;
 
   const lama = document.getElementById("iframe-cetak-nota");
@@ -305,7 +307,7 @@ html, body {
   background: #fff !important;
 }
 .wrap {
-  padding: 3mm ${tepi}mm 5mm ${tepi}mm;
+  padding: 1mm ${tepi}mm 0 ${tepi}mm;
 }
 img {
   display: block;
@@ -317,7 +319,7 @@ img {
 </style>
 </head>
 <body>
-<div class="wrap"><img id="struk" src="${src}" width="${titikRoll(lebar)}" alt="Nota" /></div>
+<div class="wrap"><img id="struk" src="${src}" width="${kanvas.width}" alt="Nota" /></div>
 </body>
 </html>`);
   dok.close();

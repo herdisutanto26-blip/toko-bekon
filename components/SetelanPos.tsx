@@ -148,7 +148,7 @@ export function FormSetelanPos({
         onChange={(marginAtas) => ubah({ marginAtas })}
       />
       <SliderMargin
-        label="Margin bawah (turunkan jika struk pendek / sisa kosong)"
+        label="Sisa kertas di bawah (naikkan jika baris terakhir ikut tersobek, turunkan jika sisa terlalu panjang)"
         nilai={setelan.marginBawah}
         min={0}
         max={15}

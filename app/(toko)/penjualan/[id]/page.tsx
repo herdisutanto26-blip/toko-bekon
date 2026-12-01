@@ -14,6 +14,7 @@ import {
   escposKeBase64,
   type IsiNotaEscpos,
 } from "@/lib/escpos-nota";
+import { escposStrukGambar } from "@/lib/struk-gambar";
 import { gayaNotaPos, lebarHalamanPos } from "@/lib/pos-cetak";
 import { supabase } from "@/lib/supabase";
 
@@ -105,10 +106,11 @@ function pastikanFrameCetak() {
 }
 
 /** Cetak standar POS-80: ESC/POS mentah ke EPPOS (form POST). */
-function cetakEscposLangsung(isi: IsiNotaEscpos): boolean {
+function cetakEscposLangsung(isi: IsiNotaEscpos, dorongMm: number): boolean {
   try {
     pastikanFrameCetak();
-    const data = escposKeBase64(bangunEscposNota(isi));
+    // Utama: struk gambar selebar kepala printer, tinggi pas isi. Cadangan: teks ESC/POS.
+    const data = escposKeBase64(escposStrukGambar(isi, dorongMm) ?? bangunEscposNota(isi));
     const form = document.createElement("form");
     form.method = "POST";
     form.action = `${URL_CETAK}/cetak`;
@@ -150,12 +152,12 @@ async function layananSiap(ms = 2500): Promise<boolean> {
   }
 }
 
-async function cetakNota(isi: IsiNotaEscpos, opsi?: { paksaDialog?: boolean }) {
+async function cetakNota(isi: IsiNotaEscpos, opsi?: { paksaDialog?: boolean; dorongMm?: number }) {
   const lebar = isi.lebar === 58 ? 58 : 80;
   if (opsi?.paksaDialog) {
     pesanKertas(
       lebar === 80
-        ? 'Cadangan dialog: Tujuan POS-80 · Ukuran kertas "ZPrinter Paper (80 x 210mm)" (BUKAN "Nota 80") · Margin: Tidak ada · Skala: Default.'
+        ? 'Cadangan dialog: Tujuan POS-80 · Margin: Tidak ada · Skala: Default. Sisa kertas di bawah tergantung driver — pakai tombol Cetak nota agar pas isi.'
         : `Cadangan dialog: Tujuan POS-58 · Ukuran kertas 58 mm · Margin: Tidak ada · Skala: Default.`,
     );
     cetakGambarNota(isi);
@@ -164,7 +166,7 @@ async function cetakNota(isi: IsiNotaEscpos, opsi?: { paksaDialog?: boolean }) {
 
   // ESC/POS ke driver RAW (bukan gambar di dialog Chrome). Kolom mengikuti lebar roll.
   pesanKertas(`Mencetak ke EPPOS (roll ${lebar} mm, ${lebar === 58 ? 32 : 48} kolom)…`);
-  const ok = cetakEscposLangsung(isi);
+  const ok = cetakEscposLangsung(isi, opsi?.dorongMm ?? 12);
   if (!ok) {
     pesanKertas("Gagal kirim cetak. Muat ulang halaman.");
     return;
@@ -369,13 +371,14 @@ export default function NotaJualPage() {
           namaKasir: user?.nama,
           lebar: setelan.lebar,
         }),
+        { dorongMm: 10 + setelan.marginBawah },
       );
       q.delete("cetak");
       const sisaQuery = q.toString();
       window.history.replaceState(null, "", `${window.location.pathname}${sisaQuery ? `?${sisaQuery}` : ""}`);
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [nota, siapCetak, uang, kirim, profil, cara, user?.nama, setelan.lebar]);
+  }, [nota, siapCetak, uang, kirim, profil, cara, user?.nama, setelan.lebar, setelan.marginBawah]);
 
   if (!nota) return <p className="text-sm text-gray-500">Memuat nota...</p>;
   const retur = nota.retur_penjualan.reduce((s, r) => s + Number(r.total), 0);
@@ -405,7 +408,7 @@ export default function NotaJualPage() {
       <div className="no-print mb-1 flex flex-wrap items-center gap-2">
         <button
           type="button"
-          onClick={() => void cetakNota(isiEscpos).then(() => layananSiap(2000).then(setLayananOk))}
+          onClick={() => void cetakNota(isiEscpos, { dorongMm: 10 + setelan.marginBawah }).then(() => layananSiap(2000).then(setLayananOk))}
           className="bg-orange-600 text-white px-4 py-2 rounded-lg text-sm"
         >
           Cetak nota
