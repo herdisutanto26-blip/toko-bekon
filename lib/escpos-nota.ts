@@ -156,8 +156,10 @@ export function bangunGambarNota(isi: IsiNotaEscpos): { src: string; tinggiMm: n
   const col = kolomRoll(isi.lebar);
   const titik = titikRoll(isi.lebar);
   const colW = titik / col; // 12 titik per huruf, sama dengan Font A printer
-  const lineH = 20;
-  const padY = 6;
+  // Courier lebar huruf = 0,6 em → 20px = 12 titik: huruf mengisi kolom penuh, tidak renggang.
+  const fontPx = Math.round(colW / 0.6);
+  const lineH = Math.round(fontPx * 1.3);
+  const padY = 8;
   const tinggiPx = padY * 2 + baris.length * lineH + 8;
 
   const canvas = document.createElement("canvas");
@@ -173,15 +175,26 @@ export function bangunGambarNota(isi: IsiNotaEscpos): { src: string; tinggiMm: n
 
   let y = padY;
   for (const b of baris) {
-    const size = b.tebal ? 16 : 14;
-    ctx.font = `${b.tebal ? "700" : "400"} ${size}px "Courier New", Courier, monospace`;
+    // Selalu tebal: goresan 1 titik Courier biasa terlalu tipis/pudar di kertas thermal.
+    ctx.font = `700 ${fontPx}px "Courier New", Courier, monospace`;
     const teks = b.teks.padEnd(col).slice(0, col);
     for (let i = 0; i < col; i++) {
       const ch = teks[i] ?? " ";
-      if (ch !== " ") ctx.fillText(ch, Math.round(i * colW), y);
+      if (ch === " ") continue;
+      ctx.fillText(ch, Math.round(i * colW), y);
     }
     y += lineH;
   }
+
+  // Paksa hitam-putih murni: abu-abu anti-alias dicetak thermal jadi bintik buram.
+  const px = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const d = px.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const v = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114 < 170 ? 0 : 255;
+    d[i] = d[i + 1] = d[i + 2] = v;
+    d[i + 3] = 255;
+  }
+  ctx.putImageData(px, 0, 0);
 
   const area = areaCetakMm(isi.lebar);
   const tinggiMm = Math.max(30, Math.round((canvas.height / titik) * area * 10) / 10);
@@ -200,7 +213,8 @@ export function cetakGambarNota(isi: IsiNotaEscpos) {
   const lebar: LebarRoll = isi.lebar === 58 ? 58 : 80;
   const area = areaCetakMm(lebar);
   const halamanW = lebar;
-  const halamanH = Math.ceil(tinggiMm + 8);
+  // 80 mm: 210 mm = form driver "ZPrinter Paper (80 x 210mm)". 58 mm: setinggi struk.
+  const halamanH = lebar === 80 && tinggiMm + 8 <= 210 ? 210 : Math.ceil(tinggiMm + 8);
   const tepi = (lebar - area) / 2;
 
   const lama = document.getElementById("iframe-cetak-nota");

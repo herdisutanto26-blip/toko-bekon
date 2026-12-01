@@ -154,7 +154,9 @@ async function cetakNota(isi: IsiNotaEscpos, opsi?: { paksaDialog?: boolean }) {
   const lebar = isi.lebar === 58 ? 58 : 80;
   if (opsi?.paksaDialog) {
     pesanKertas(
-      `Cadangan dialog: pilih printer POS-${lebar} · ukuran kertas ${lebar} mm · Margin: Tidak ada · Skala: Default/100% (jangan "Sesuaikan").`,
+      lebar === 80
+        ? 'Cadangan dialog: Tujuan POS-80 · Ukuran kertas "ZPrinter Paper (80 x 210mm)" (BUKAN "Nota 80") · Margin: Tidak ada · Skala: Default.'
+        : `Cadangan dialog: Tujuan POS-58 · Ukuran kertas 58 mm · Margin: Tidak ada · Skala: Default.`,
     );
     cetakGambarNota(isi);
     return;
