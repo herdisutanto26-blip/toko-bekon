@@ -123,18 +123,20 @@ ${nota.outerHTML}
   return tinggiKertasPos(px, setelan.marginAtas, setelan.marginBawah, halaman);
 }
 
+type StatusLayanan = "cek" | "siap" | "lama" | "mati";
+
 function pesanKertas(teks: string) {
   const pesan = document.getElementById("pesan-kertas-nota");
   if (pesan) pesan.textContent = teks;
 }
 
 async function tungguIzinLokal() {
-  let tunggu = 4000;
+  let tunggu = 5000;
   for (const nama of ["local-network-access", "loopback-network"]) {
     try {
       const izin = await navigator.permissions.query({ name: nama as PermissionName });
-      if (izin.state === "prompt") tunggu = 12000;
-      if (izin.state === "granted") tunggu = 2500;
+      if (izin.state === "prompt") tunggu = 15000;
+      if (izin.state === "granted") tunggu = 3000;
       break;
     } catch {
       // Chrome memakai nama izin yang berbeda; sambungan tetap dicoba.
@@ -143,27 +145,48 @@ async function tungguIzinLokal() {
   return tunggu;
 }
 
-/** Cetak langsung ESC/POS ke layanan lokal di PC kasir (lebar penuh, potong pas isi). */
-async function cetakEscpos(isi: IsiNotaEscpos): Promise<boolean> {
-  const tunggu = await tungguIzinLokal();
+async function fetchLokal(
+  path: string,
+  init: RequestInit & { ms?: number } = {},
+): Promise<{ ok: boolean; status: number; json?: Record<string, unknown> }> {
+  const tunggu = init.ms ?? (await tungguIzinLokal());
   const batas = new AbortController();
   const timer = window.setTimeout(() => batas.abort(), tunggu);
   try {
-    const respon = await fetch("http://127.0.0.1:47321/cetak", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ data: escposKeBase64(bangunEscposNota(isi)) }),
+    const respon = await fetch(`http://127.0.0.1:47321${path}`, {
+      ...init,
       signal: batas.signal,
       ...( { targetAddressSpace: "loopback" } as RequestInit),
     });
-    if (!respon.ok) return false;
-    const json = (await respon.json().catch(() => null)) as { ok?: boolean } | null;
-    return json?.ok !== false;
+    const json = (await respon.json().catch(() => null)) as Record<string, unknown> | null;
+    return { ok: respon.ok, status: respon.status, json: json ?? undefined };
   } catch {
-    return false;
+    return { ok: false, status: 0 };
   } finally {
     window.clearTimeout(timer);
   }
+}
+
+async function cekLayananCetak(): Promise<StatusLayanan> {
+  const hasil = await fetchLokal("/", { method: "GET", ms: 2500 });
+  if (!hasil.ok) return "mati";
+  if (hasil.json?.cetak === true) return "siap";
+  return "lama";
+}
+
+/** Cetak langsung ESC/POS ke layanan lokal di PC kasir (lebar penuh, potong pas isi). */
+async function cetakEscpos(isi: IsiNotaEscpos): Promise<"ok" | "lama" | "mati" | "gagal"> {
+  const status = await cekLayananCetak();
+  if (status === "mati") return "mati";
+  if (status === "lama") return "lama";
+
+  const hasil = await fetchLokal("/cetak", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ data: escposKeBase64(bangunEscposNota(isi)) }),
+  });
+  if (hasil.ok && hasil.json?.ok !== false) return "ok";
+  return "gagal";
 }
 
 function cetakLewatIframe(setelan: SetelanPos, tinggiMm: number) {
@@ -204,20 +227,26 @@ function cetakLewatIframe(setelan: SetelanPos, tinggiMm: number) {
   else iframe.onload = jalankan;
 }
 
-async function cetakNota(setelan: SetelanPos, isi: IsiNotaEscpos) {
+async function cetakNota(isi: IsiNotaEscpos) {
   pesanKertas("Mencetak langsung ke EPPOS...");
-  const langsung = await cetakEscpos(isi);
-  if (langsung) {
-    pesanKertas("Terkirim ke printer EPPOS (cetak langsung, tanpa dialog).");
+  const hasil = await cetakEscpos(isi);
+  if (hasil === "ok") {
+    pesanKertas("Terkirim ke printer EPPOS (cetak langsung).");
     return;
   }
-
-  const mm = ukurTinggiNota(setelan);
-  const halaman = lebarHalamanPos(setelan);
+  if (hasil === "lama") {
+    pesanKertas(
+      "Port 47321 masih dipakai kertas-nota.exe lama (tidak bisa cetak penuh). Tutup itu, lalu unduh & jalankan cetak-eppos.bat — jangan pakai dialog Chrome.",
+    );
+    return;
+  }
+  if (hasil === "gagal") {
+    pesanKertas("Layanan cetak gagal mengirim ke printer. Cek printer EPPOS Online di Windows.");
+    return;
+  }
   pesanKertas(
-    `Layanan cetak langsung belum jalan. Di PC kasir jalankan: powershell -ExecutionPolicy Bypass -File scripts\\cetak-eppos.ps1 — atau cadangan dialog: paper ${halaman} mm, Margin None, Skala 100%.`,
+    "Layanan cetak belum jalan. Unduh cetak-eppos.bat, klik dua kali di PC kasir, biarkan jendela terbuka, lalu Cetak lagi. Jangan pakai dialog Chrome — hasilnya kepotong.",
   );
-  cetakLewatIframe(setelan, mm);
 }
 
 function Meta({ k, v }: { k: string; v: string }) {
@@ -373,24 +402,43 @@ export default function NotaJualPage() {
       });
   }, [id]);
 
+  const [layanan, setLayanan] = useState<StatusLayanan>("cek");
+
+  useEffect(() => {
+    let hidup = true;
+    const cek = () => {
+      void cekLayananCetak().then((s) => {
+        if (hidup) setLayanan(s);
+      });
+    };
+    cek();
+    const timer = window.setInterval(cek, 8000);
+    return () => {
+      hidup = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
   useEffect(() => {
     if (!nota || !siapCetak) return;
     const q = new URLSearchParams(window.location.search);
     if (q.get("cetak") !== "1") return;
     const timer = window.setTimeout(() => {
-      void cetakNota(setelan, bangunIsiEscpos(nota, {
-        uang,
-        kirim,
-        profil,
-        cara,
-        namaKasir: user?.nama,
-      }));
+      void cetakNota(
+        bangunIsiEscpos(nota, {
+          uang,
+          kirim,
+          profil,
+          cara,
+          namaKasir: user?.nama,
+        }),
+      );
       q.delete("cetak");
       const sisaQuery = q.toString();
       window.history.replaceState(null, "", `${window.location.pathname}${sisaQuery ? `?${sisaQuery}` : ""}`);
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [nota, siapCetak, setelan, uang, kirim, profil, cara, user?.nama]);
+  }, [nota, siapCetak, uang, kirim, profil, cara, user?.nama]);
 
   if (!nota) return <p className="text-sm text-gray-500">Memuat nota...</p>;
   const retur = nota.retur_penjualan.reduce((s, r) => s + Number(r.total), 0);
@@ -412,21 +460,59 @@ export default function NotaJualPage() {
     cara,
     namaKasir: user?.nama,
   });
+  const labelLayanan =
+    layanan === "siap"
+      ? "Layanan cetak EPPOS: siap"
+      : layanan === "lama"
+        ? "Layanan lama terdeteksi — tutup kertas-nota.exe, jalankan cetak-eppos.bat"
+        : layanan === "cek"
+          ? "Memeriksa layanan cetak..."
+          : "Layanan cetak belum jalan";
 
   return (
     <div>
       <style>{gaya}</style>
-      <button
-        onClick={() => void cetakNota(setelan, isiEscpos)}
-        className="no-print mb-1 bg-orange-600 text-white px-4 py-2 rounded-lg text-sm"
+      <div className="no-print mb-1 flex flex-wrap items-center gap-2">
+        <button
+          onClick={() => void cetakNota(isiEscpos).then(() => cekLayananCetak().then(setLayanan))}
+          className="bg-orange-600 text-white px-4 py-2 rounded-lg text-sm"
+        >
+          Cetak nota
+        </button>
+        <a
+          href="/cetak-eppos.bat"
+          download="cetak-eppos.bat"
+          className="rounded-lg border border-orange-600 px-3 py-2 text-sm text-orange-800"
+        >
+          Unduh cetak-eppos.bat
+        </a>
+        <button
+          type="button"
+          onClick={() => {
+            const mm = ukurTinggiNota(setelan);
+            pesanKertas("Cadangan dialog Chrome — sering kepotong di EPPOS. Utamakan cetak-eppos.bat.");
+            cetakLewatIframe(setelan, mm);
+          }}
+          className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-600"
+        >
+          Cadangan dialog
+        </button>
+      </div>
+      <p
+        className={`no-print mb-1 text-xs ${
+          layanan === "siap" ? "text-green-700" : layanan === "cek" ? "text-gray-500" : "text-red-700"
+        }`}
       >
-        Cetak nota
-      </button>
+        {labelLayanan}
+      </p>
       <p id="pesan-kertas-nota" className="no-print mb-1 text-xs text-gray-700" />
       <p className="no-print mb-4 text-xs text-gray-500">
-        Cetak langsung ke EPPOS (ESC/POS, lebar penuh). Di PC kasir jalankan sekali:{" "}
-        <code className="rounded bg-gray-100 px-1">powershell -ExecutionPolicy Bypass -File scripts\cetak-eppos.ps1</code>
-        . Cadangan dialog Chrome: paper {halaman} mm, Margin None, Skala 100%. Setelan di{" "}
+        Foto kepotong = masih dialog Chrome. Di PC kasir: unduh{" "}
+        <a href="/cetak-eppos.bat" download className="text-orange-700 underline">
+          cetak-eppos.bat
+        </a>
+        , klik dua kali, biarkan jendela terbuka, izinkan jaringan lokal di Chrome, lalu Cetak nota.
+        Tutup <code className="rounded bg-gray-100 px-1">kertas-nota.exe</code> lama jika masih jalan. Setelan di{" "}
         <Link href="/pengaturan" className="text-orange-700 underline">
           Data toko
         </Link>

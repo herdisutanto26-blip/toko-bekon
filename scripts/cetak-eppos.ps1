@@ -93,15 +93,30 @@ if (-not $Printer) {
 Write-Host "Printer: $Printer"
 Write-Host "Layanan cetak: http://127.0.0.1:$Port/"
 
+# Bebaskan port dari kertas-nota.exe / layanan lama.
+try {
+  $pakai = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
+  foreach ($c in $pakai) {
+    if ($c.OwningProcess -and $c.OwningProcess -gt 0) {
+      Write-Host "Menutup proses lama PID $($c.OwningProcess) di port $Port..."
+      Stop-Process -Id $c.OwningProcess -Force -ErrorAction SilentlyContinue
+    }
+  }
+  Get-Process -Name "kertas-nota" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+  Start-Sleep -Milliseconds 400
+} catch { }
+
 $listener = New-Object System.Net.HttpListener
 $listener.Prefixes.Add("http://127.0.0.1:$Port/")
 try {
   $listener.Start()
 } catch {
-  Write-Host "Gagal buka port $Port. Tutup kertas-nota.exe / layanan lama dulu."
+  Write-Host "Gagal buka port $Port. Tutup kertas-nota.exe / PowerShell lama, lalu jalankan lagi."
   Write-Host $_
+  pause
   exit 1
 }
+Write-Host "SIAP. Jangan tutup jendela ini. Kembali ke Chrome dan klik Cetak nota."
 
 function Write-Json($ctx, $status, $obj) {
   $json = ($obj | ConvertTo-Json -Compress)

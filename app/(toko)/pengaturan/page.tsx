@@ -200,12 +200,12 @@ export default function PengaturanTokoPage() {
       <div>
         <h2 className="mb-1 text-xl font-bold text-gray-800">Printer POS</h2>
         <p className="mb-4 text-sm text-gray-600">
-          Cetak utama: ESC/POS langsung ke EPPOS (lebar penuh, potong pas isi). Di PC kasir jalankan:{" "}
-          <code className="rounded bg-gray-100 px-1 text-xs">
-            powershell -ExecutionPolicy Bypass -File scripts\cetak-eppos.ps1
-          </code>
-          . Setelan di bawah dipakai pratinjau dan cadangan dialog Chrome (paper 80 mm, Scale 100%,
-          Margin None).
+          Cetak utama: ESC/POS langsung ke EPPOS. Di PC kasir unduh{" "}
+          <a href="/cetak-eppos.bat" download className="text-orange-700 underline">
+            cetak-eppos.bat
+          </a>
+          , klik dua kali, biarkan jendela terbuka (tutup kertas-nota.exe lama). Setelan di bawah untuk
+          pratinjau / cadangan dialog saja.
         </p>
         <div className="grid gap-6 lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)]">
           <div className="space-y-3 rounded-xl border border-gray-200 bg-white p-4">

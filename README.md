@@ -11,14 +11,12 @@ npm run dev
 
 ## Cetak EPPOS (80 mm)
 
-Cetak utama memakai ESC/POS langsung ke printer (lebar penuh 48 kolom, potong pas isi) — bukan dialog Chrome.
+Cetak utama memakai ESC/POS langsung (lebar penuh) — **bukan** dialog Chrome (dialog sering kepotong kiri / kosong kanan).
 
-Di **PC kasir (Windows)**, jalankan layanan lokal:
+Di **PC kasir (Windows)**:
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\cetak-eppos.ps1
-```
-
-Biarkan jendela PowerShell tetap terbuka. Saat klik **Cetak nota**, browser mengirim data ke `http://127.0.0.1:47321/cetak`.
-
-Izinkan akses jaringan lokal di Chrome jika diminta. Cadangan: dialog print browser (Margin None, Skala 100%, paper 80 mm).
+1. Unduh [cetak-eppos.bat](https://toko-bekon.vercel.app/cetak-eppos.bat) dari situs, atau pakai `public/cetak-eppos.bat`.
+2. Tutup `kertas-nota.exe` lama jika masih terbuka.
+3. Klik dua kali `cetak-eppos.bat`, biarkan jendela PowerShell tetap terbuka.
+4. Di Chrome izinkan akses jaringan lokal ke `127.0.0.1` jika diminta.
+5. Klik **Cetak nota** — harusnya tanpa dialog print.
