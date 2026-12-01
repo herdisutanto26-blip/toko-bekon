@@ -1,3 +1,5 @@
+import { LOGO_BIRU, LOGO_H, LOGO_ORANYE, LOGO_W } from "@/lib/logo";
+
 /** Builder struk thermal 58 mm (32 kolom) / 80 mm (48 kolom) — ESC/POS dan cetak gambar browser. */
 
 export type LebarRoll = 58 | 80;
@@ -19,6 +21,65 @@ export function areaCetakMm(lebar: LebarRoll = 80) {
 
 /** @deprecated pakai titikRoll(80). */
 export const LEBAR_TITIK_80MM = 576;
+
+/** Font monospasi tebal yang ada di Windows; Courier New paling akhir karena goresannya tipis. */
+const FONT_STRUK = 'Consolas, "Lucida Console", "Courier New", Courier, monospace';
+
+/** Tinggi logo di struk (titik @ 203 dpi ≈ 8 titik/mm). */
+const TINGGI_LOGO = 72;
+
+/** Gambar logo hitam di tengah (x tengah, y atas, tinggi h titik). */
+function gambarLogo(ctx: CanvasRenderingContext2D, tengahX: number, y: number, h: number) {
+  const skala = h / LOGO_H;
+  ctx.save();
+  ctx.translate(Math.round(tengahX - (LOGO_W * skala) / 2), y);
+  ctx.scale(skala, skala);
+  ctx.fillStyle = "#000000";
+  ctx.fill(new Path2D(LOGO_BIRU));
+  ctx.fill(new Path2D(LOGO_ORANYE));
+  ctx.restore();
+}
+
+/** Ubah kanvas jadi hitam-putih murni; ambang tinggi supaya tepi tipis ikut hitam (tidak putus). */
+function hitamPutih(ctx: CanvasRenderingContext2D, w: number, h: number) {
+  const px = ctx.getImageData(0, 0, w, h);
+  const d = px.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const v = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114 < 215 ? 0 : 255;
+    d[i] = d[i + 1] = d[i + 2] = v;
+    d[i + 3] = 255;
+  }
+  ctx.putImageData(px, 0, 0);
+  return px;
+}
+
+/** Raster logo untuk ESC/POS (GS v 0). Null bila bukan di browser. */
+function rasterLogoEscpos(lebar: LebarRoll | undefined): number[] | null {
+  if (typeof document === "undefined") return null;
+  const w = titikRoll(lebar);
+  const h = TINGGI_LOGO;
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext("2d");
+  if (!ctx) return null;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, w, h);
+  gambarLogo(ctx, w / 2, 0, h);
+  const d = hitamPutih(ctx, w, h).data;
+  const bw = w / 8;
+  const out = [0x1d, 0x76, 0x30, 0x00, bw & 0xff, bw >> 8, h & 0xff, h >> 8];
+  for (let yy = 0; yy < h; yy++) {
+    for (let bx = 0; bx < bw; bx++) {
+      let byte = 0;
+      for (let bit = 0; bit < 8; bit++) {
+        if (d[(yy * w + bx * 8 + bit) * 4] === 0) byte |= 0x80 >> bit;
+      }
+      out.push(byte);
+    }
+  }
+  return out;
+}
 
 function enc(teks: string): number[] {
   const out: number[] = [];
@@ -156,11 +217,12 @@ export function bangunGambarNota(isi: IsiNotaEscpos): { src: string; tinggiMm: n
   const col = kolomRoll(isi.lebar);
   const titik = titikRoll(isi.lebar);
   const colW = titik / col; // 12 titik per huruf, sama dengan Font A printer
-  // Courier lebar huruf = 0,6 em → 20px = 12 titik: huruf mengisi kolom penuh, tidak renggang.
+  // Lebar huruf monospasi ≈ 0,55–0,6 em → 20px ≈ 12 titik: huruf mengisi kolom penuh.
   const fontPx = Math.round(colW / 0.6);
   const lineH = Math.round(fontPx * 1.3);
   const padY = 8;
-  const tinggiPx = padY * 2 + baris.length * lineH + 8;
+  const atasLogo = TINGGI_LOGO + 8;
+  const tinggiPx = padY * 2 + atasLogo + baris.length * lineH + 8;
 
   const canvas = document.createElement("canvas");
   canvas.width = titik;
@@ -170,31 +232,26 @@ export function bangunGambarNota(isi: IsiNotaEscpos): { src: string; tinggiMm: n
 
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
+  gambarLogo(ctx, titik / 2, padY, TINGGI_LOGO);
   ctx.fillStyle = "#000000";
   ctx.textBaseline = "top";
 
-  let y = padY;
+  let y = padY + atasLogo;
   for (const b of baris) {
-    // Selalu tebal: goresan 1 titik Courier biasa terlalu tipis/pudar di kertas thermal.
-    ctx.font = `700 ${fontPx}px "Courier New", Courier, monospace`;
+    ctx.font = `700 ${fontPx}px ${FONT_STRUK}`;
     const teks = b.teks.padEnd(col).slice(0, col);
     for (let i = 0; i < col; i++) {
       const ch = teks[i] ?? " ";
       if (ch === " ") continue;
-      ctx.fillText(ch, Math.round(i * colW), y);
+      const x = Math.round(i * colW);
+      // Gores dua kali bergeser 1 titik: garis tegak tipis jadi 2 titik, tidak putus di thermal.
+      ctx.fillText(ch, x, y);
+      ctx.fillText(ch, x + 1, y);
     }
     y += lineH;
   }
 
-  // Paksa hitam-putih murni: abu-abu anti-alias dicetak thermal jadi bintik buram.
-  const px = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  const d = px.data;
-  for (let i = 0; i < d.length; i += 4) {
-    const v = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114 < 170 ? 0 : 255;
-    d[i] = d[i + 1] = d[i + 2] = v;
-    d[i + 3] = 255;
-  }
-  ctx.putImageData(px, 0, 0);
+  hitamPutih(ctx, canvas.width, canvas.height);
 
   const area = areaCetakMm(isi.lebar);
   const tinggiMm = Math.max(30, Math.round((canvas.height / titik) * area * 10) / 10);
@@ -294,6 +351,14 @@ export function bangunEscposNota(isi: IsiNotaEscpos): Uint8Array {
 
   push(0x1b, 0x40);
   push(0x1b, 0x74, 0x00);
+
+  const logo = rasterLogoEscpos(isi.lebar);
+  if (logo) {
+    push(0x1b, 0x61, 0x01); // rata tengah
+    push(...logo);
+    push(10);
+    push(0x1b, 0x61, 0x00); // rata kiri lagi
+  }
 
   for (const row of bangunBarisNota(isi)) {
     if (row.tebal) push(0x1b, 0x45, 0x01);
