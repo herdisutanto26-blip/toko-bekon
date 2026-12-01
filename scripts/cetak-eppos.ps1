@@ -1,8 +1,6 @@
 # Layanan cetak mentah EPPOS untuk Toko Bekon.
-# Jalankan di PC kasir (Windows):
-#   powershell -ExecutionPolicy Bypass -File scripts\cetak-eppos.ps1
-#
-# Lalu di Chrome izinkan akses jaringan lokal ke 127.0.0.1:47321
+# Jalankan: cetak-eppos.bat  ATAU
+#   powershell -ExecutionPolicy Bypass -File cetak-eppos.ps1
 
 $ErrorActionPreference = "Stop"
 $Port = 47321
@@ -88,12 +86,12 @@ function Find-EpposPrinter {
 $Printer = Find-EpposPrinter
 if (-not $Printer) {
   Write-Host "Printer EPPOS/POS-80 tidak ditemukan."
+  pause
   exit 1
 }
 Write-Host "Printer: $Printer"
 Write-Host "Layanan cetak: http://127.0.0.1:$Port/"
 
-# Bebaskan port dari kertas-nota.exe / layanan lama.
 try {
   $pakai = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
   foreach ($c in $pakai) {
@@ -103,11 +101,12 @@ try {
     }
   }
   Get-Process -Name "kertas-nota" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-  Start-Sleep -Milliseconds 400
+  Start-Sleep -Milliseconds 500
 } catch { }
 
 $listener = New-Object System.Net.HttpListener
 $listener.Prefixes.Add("http://127.0.0.1:$Port/")
+$listener.Prefixes.Add("http://localhost:$Port/")
 try {
   $listener.Start()
 } catch {
@@ -126,34 +125,85 @@ function Set-Cors($respon) {
   $respon.Headers.Set("Access-Control-Allow-Local-Network", "true")
 }
 
-function Write-Json($ctx, $status, $obj) {
-  $json = ($obj | ConvertTo-Json -Compress)
-  $buf = [Text.Encoding]::UTF8.GetBytes($json)
+function Write-Bytes($ctx, $status, $contentType, [byte[]]$buf) {
   $ctx.Response.StatusCode = $status
   Set-Cors $ctx.Response
-  $ctx.Response.ContentType = "application/json; charset=utf-8"
+  $ctx.Response.ContentType = $contentType
   $ctx.Response.ContentLength64 = $buf.Length
   $ctx.Response.OutputStream.Write($buf, 0, $buf.Length)
   $ctx.Response.OutputStream.Close()
+}
+
+function Write-Json($ctx, $status, $obj) {
+  $json = ($obj | ConvertTo-Json -Compress)
+  $buf = [Text.Encoding]::UTF8.GetBytes($json)
+  Write-Bytes $ctx $status "application/json; charset=utf-8" $buf
+}
+
+function Write-Html($ctx, $status, $html) {
+  $buf = [Text.Encoding]::UTF8.GetBytes($html)
+  Write-Bytes $ctx $status "text/html; charset=utf-8" $buf
+}
+
+function Get-FormValue([string]$body, [string]$key) {
+  if ([string]::IsNullOrEmpty($body)) { return $null }
+  foreach ($pair in $body.Split('&')) {
+    $kv = $pair.Split('=', 2)
+    if ($kv.Length -lt 2) { continue }
+    $k = [Uri]::UnescapeDataString($kv[0].Replace('+', ' '))
+    if ($k -ne $key) { continue }
+    return [Uri]::UnescapeDataString($kv[1].Replace('+', ' '))
+  }
+  return $null
+}
+
+function Get-JsonString([string]$json, [string]$key) {
+  if ([string]::IsNullOrEmpty($json)) { return $null }
+  try {
+    $obj = $json | ConvertFrom-Json
+    $prop = $obj.PSObject.Properties[$key]
+    if ($prop) { return [string]$prop.Value }
+  } catch { }
+  return $null
 }
 
 while ($listener.IsListening) {
   $ctx = $listener.GetContext()
   try {
     $req = $ctx.Request
-    $path = $req.Url.AbsolutePath.TrimEnd("/").ToLowerInvariant()
-    if ($req.HttpMethod -eq "OPTIONS") {
+    $path = $req.Url.AbsolutePath.TrimEnd('/').ToLowerInvariant()
+    if ($path -eq '') { $path = '/' }
+
+    if ($req.HttpMethod -eq 'OPTIONS') {
       $ctx.Response.StatusCode = 204
       Set-Cors $ctx.Response
       $ctx.Response.ContentLength64 = 0
       $ctx.Response.Close()
       continue
     }
-    if ($req.HttpMethod -eq "GET") {
-      Write-Json $ctx 200 @{ ok = $true; lebar = 80; printer = "eppos"; cetak = $true; nama = $Printer }
+
+    if ($req.HttpMethod -eq 'GET') {
+      if ($path -eq '/status') {
+        Write-Json $ctx 200 @{ ok = $true; lebar = 80; printer = 'eppos'; cetak = $true; nama = $Printer }
+        continue
+      }
+      # Halaman status — buka dari Chrome lewat tombol Hubungkan
+      $html = @"
+<!DOCTYPE html>
+<html lang="id"><head><meta charset="utf-8"/><title>Cetak EPPOS</title>
+<style>body{font-family:sans-serif;padding:24px;max-width:32rem} .ok{color:#047857;font-size:1.25rem;font-weight:700}</style>
+</head><body>
+<p class="ok">SIAP — layanan cetak EPPOS jalan.</p>
+<p>Printer: <b>$Printer</b></p>
+<p>Kembali ke tab Toko Bekon, lalu klik <b>Cetak nota</b>.</p>
+<p>Tab ini boleh ditutup.</p>
+</body></html>
+"@
+      Write-Html $ctx 200 $html
       continue
     }
-    if ($req.HttpMethod -ne "POST") {
+
+    if ($req.HttpMethod -ne 'POST') {
       Write-Json $ctx 405 @{ ok = $false }
       continue
     }
@@ -161,40 +211,69 @@ while ($listener.IsListening) {
     $reader = New-Object IO.StreamReader($req.InputStream, [Text.Encoding]::UTF8)
     $body = $reader.ReadToEnd()
     $reader.Close()
-    $data = $null
-    try { $data = $body | ConvertFrom-Json } catch { }
+    $ctype = ''
+    if ($req.ContentType) { $ctype = $req.ContentType.ToLowerInvariant() }
+    $inginHtml = $ctype -like '*x-www-form-urlencoded*' -or $ctype -like '*form-data*' -or $path -eq '/cetak-form'
 
-    # POST /kertas { mm } — tidak wajib untuk cetak mentah; dianggap sukses.
-    if ($path -eq "/kertas" -or ($data -and $data.mm -and -not $data.data -and -not $data.teks)) {
-      Write-Json $ctx 200 @{ ok = $true; mm = $data.mm }
+    $b64 = $null
+    $teks = $null
+    $mm = $null
+    if ($ctype -like '*json*') {
+      $b64 = Get-JsonString $body 'data'
+      $teks = Get-JsonString $body 'teks'
+      try {
+        $obj = $body | ConvertFrom-Json
+        if ($obj.mm) { $mm = [int]$obj.mm }
+      } catch { }
+    } else {
+      $b64 = Get-FormValue $body 'data'
+      $teks = Get-FormValue $body 'teks'
+      $mmRaw = Get-FormValue $body 'mm'
+      if ($mmRaw) { [void][int]::TryParse($mmRaw, [ref]$mm) }
+    }
+
+    if ($path -eq '/kertas' -or ($mm -and -not $b64 -and -not $teks)) {
+      if ($inginHtml) { Write-Html $ctx 200 '<p>OK kertas</p>' } else { Write-Json $ctx 200 @{ ok = $true; mm = $mm } }
       continue
     }
 
-    # POST /cetak { data: base64 } atau { teks: "..." }
     $bytes = $null
-    if ($data -and $data.data) {
-      $bytes = [Convert]::FromBase64String([string]$data.data)
-    } elseif ($data -and $data.teks) {
-      $teks = [string]$data.teks
+    if ($b64) {
+      try { $bytes = [Convert]::FromBase64String($b64) } catch {
+        if ($inginHtml) { Write-Html $ctx 400 '<p>Data tidak valid</p>' } else { Write-Json $ctx 400 @{ ok = $false; error = 'base64' } }
+        continue
+      }
+    } elseif ($teks) {
       $init = [byte[]](0x1b, 0x40)
-      $cut = [byte[]](0x0a, 0x0a, 0x0a, 0x1d, 0x56, 0x01)
-      $mid = [Text.Encoding]::GetEncoding(28591).GetBytes($teks) # Latin-1
+      $cut = [byte[]](0x0a, 0x0a, 0x1d, 0x56, 0x01)
+      $mid = [Text.Encoding]::GetEncoding(28591).GetBytes($teks)
       $bytes = New-Object byte[] ($init.Length + $mid.Length + $cut.Length)
       [Array]::Copy($init, 0, $bytes, 0, $init.Length)
       [Array]::Copy($mid, 0, $bytes, $init.Length, $mid.Length)
       [Array]::Copy($cut, 0, $bytes, $init.Length + $mid.Length, $cut.Length)
     } else {
-      Write-Json $ctx 400 @{ ok = $false; error = "butuh data/teks" }
+      if ($inginHtml) { Write-Html $ctx 400 '<p>Butuh data cetak</p>' } else { Write-Json $ctx 400 @{ ok = $false; error = 'butuh data/teks' } }
       continue
     }
 
     $ok = [RawPrint]::SendBytes($Printer, $bytes)
     if ($ok) {
       Write-Host ("cetak ok " + $bytes.Length + " byte")
-      Write-Json $ctx 200 @{ ok = $true }
+      if ($inginHtml) {
+        Write-Html $ctx 200 @"
+<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"/><title>Cetak OK</title>
+<script>setTimeout(function(){ window.close(); }, 800);</script>
+</head><body style="font-family:sans-serif;padding:24px">
+<p style="color:#047857;font-weight:700">Cetak terkirim ke $Printer.</p>
+<p>Tab ini bisa ditutup. Kembali ke Toko Bekon.</p>
+</body></html>
+"@
+      } else {
+        Write-Json $ctx 200 @{ ok = $true }
+      }
     } else {
       Write-Host "cetak gagal"
-      Write-Json $ctx 500 @{ ok = $false }
+      if ($inginHtml) { Write-Html $ctx 500 "<p>Gagal cetak ke $Printer</p>" } else { Write-Json $ctx 500 @{ ok = $false } }
     }
   } catch {
     Write-Host $_
