@@ -125,39 +125,33 @@ ${nota.outerHTML}
 
 type StatusLayanan = "cek" | "siap" | "lama" | "mati";
 
+const URL_LAYANAN = ["http://127.0.0.1:47321", "http://localhost:47321"];
+
 function pesanKertas(teks: string) {
   const pesan = document.getElementById("pesan-kertas-nota");
   if (pesan) pesan.textContent = teks;
 }
 
-async function tungguIzinLokal() {
-  let tunggu = 5000;
-  for (const nama of ["local-network-access", "loopback-network"]) {
-    try {
-      const izin = await navigator.permissions.query({ name: nama as PermissionName });
-      if (izin.state === "prompt") tunggu = 15000;
-      if (izin.state === "granted") tunggu = 3000;
-      break;
-    } catch {
-      // Chrome memakai nama izin yang berbeda; sambungan tetap dicoba.
-    }
-  }
-  return tunggu;
-}
-
-async function fetchLokal(
+async function satuFetchLokal(
+  base: string,
   path: string,
-  init: RequestInit & { ms?: number } = {},
+  init: RequestInit,
+  ms: number,
+  loopbackHint: boolean,
 ): Promise<{ ok: boolean; status: number; json?: Record<string, unknown> }> {
-  const tunggu = init.ms ?? (await tungguIzinLokal());
   const batas = new AbortController();
-  const timer = window.setTimeout(() => batas.abort(), tunggu);
+  const timer = window.setTimeout(() => batas.abort(), ms);
   try {
-    const respon = await fetch(`http://127.0.0.1:47321${path}`, {
+    const opsi: RequestInit = {
       ...init,
       signal: batas.signal,
-      ...( { targetAddressSpace: "loopback" } as RequestInit),
-    });
+      mode: "cors",
+      cache: "no-store",
+    };
+    if (loopbackHint) {
+      Object.assign(opsi, { targetAddressSpace: "loopback" });
+    }
+    const respon = await fetch(`${base}${path}`, opsi);
     const json = (await respon.json().catch(() => null)) as Record<string, unknown> | null;
     return { ok: respon.ok, status: respon.status, json: json ?? undefined };
   } catch {
@@ -167,26 +161,49 @@ async function fetchLokal(
   }
 }
 
-async function cekLayananCetak(): Promise<StatusLayanan> {
-  const hasil = await fetchLokal("/", { method: "GET", ms: 2500 });
+/** Coba 127.0.0.1 + localhost, dengan/ tanpa targetAddressSpace (Chrome LNA). */
+async function fetchLokal(
+  path: string,
+  init: RequestInit & { ms?: number } = {},
+): Promise<{ ok: boolean; status: number; json?: Record<string, unknown> }> {
+  const { ms = 20000, ...req } = init;
+  // Percobaan pertama: timeout penuh (popup izin Chrome). Sisanya singkat.
+  const urutan: { base: string; hint: boolean; tunggu: number }[] = [
+    { base: URL_LAYANAN[0], hint: true, tunggu: ms },
+    { base: URL_LAYANAN[0], hint: false, tunggu: Math.min(4000, ms) },
+    { base: URL_LAYANAN[1], hint: true, tunggu: Math.min(4000, ms) },
+    { base: URL_LAYANAN[1], hint: false, tunggu: Math.min(3000, ms) },
+  ];
+  for (const u of urutan) {
+    const hasil = await satuFetchLokal(u.base, path, req, u.tunggu, u.hint);
+    if (hasil.ok || hasil.status > 0) return hasil;
+  }
+  return { ok: false, status: 0 };
+}
+
+async function cekLayananCetak(ms = 12000): Promise<StatusLayanan> {
+  const hasil = await fetchLokal("/", { method: "GET", ms });
   if (!hasil.ok) return "mati";
   if (hasil.json?.cetak === true) return "siap";
   return "lama";
 }
 
-/** Cetak langsung ESC/POS ke layanan lokal di PC kasir (lebar penuh, potong pas isi). */
+/** Cetak langsung ESC/POS — timeout panjang agar popup Chrome sempat diizinkan. */
 async function cetakEscpos(isi: IsiNotaEscpos): Promise<"ok" | "lama" | "mati" | "gagal"> {
-  const status = await cekLayananCetak();
-  if (status === "mati") return "mati";
-  if (status === "lama") return "lama";
-
   const hasil = await fetchLokal("/cetak", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ data: escposKeBase64(bangunEscposNota(isi)) }),
+    ms: 25000,
   });
   if (hasil.ok && hasil.json?.ok !== false) return "ok";
-  return "gagal";
+  if (hasil.status === 400 || hasil.status === 404 || hasil.status === 405) return "lama";
+  if (hasil.status >= 500) return "gagal";
+  // Tidak bisa sambung: bedakan layanan mati vs layanan lama lewat GET
+  const status = await cekLayananCetak(8000);
+  if (status === "lama") return "lama";
+  if (status === "siap") return "gagal";
+  return "mati";
 }
 
 function cetakLewatIframe(setelan: SetelanPos, tinggiMm: number) {
@@ -228,7 +245,7 @@ function cetakLewatIframe(setelan: SetelanPos, tinggiMm: number) {
 }
 
 async function cetakNota(isi: IsiNotaEscpos) {
-  pesanKertas("Mencetak langsung ke EPPOS...");
+  pesanKertas("Menyambung ke layanan cetak... Jika Chrome minta izin jaringan lokal / local network, klik Izinkan.");
   const hasil = await cetakEscpos(isi);
   if (hasil === "ok") {
     pesanKertas("Terkirim ke printer EPPOS (cetak langsung).");
@@ -236,16 +253,16 @@ async function cetakNota(isi: IsiNotaEscpos) {
   }
   if (hasil === "lama") {
     pesanKertas(
-      "Port 47321 masih dipakai kertas-nota.exe lama (tidak bisa cetak penuh). Tutup itu, lalu unduh & jalankan cetak-eppos.bat — jangan pakai dialog Chrome.",
+      "Port 47321 masih dipakai kertas-nota.exe lama. Tutup itu, unduh ulang cetak-eppos.bat, jalankan lagi, lalu Cetak.",
     );
     return;
   }
   if (hasil === "gagal") {
-    pesanKertas("Layanan cetak gagal mengirim ke printer. Cek printer EPPOS Online di Windows.");
+    pesanKertas("Layanan merespons tapi gagal kirim ke printer. Cek POS-80 Online di Windows.");
     return;
   }
   pesanKertas(
-    "Layanan cetak belum jalan. Unduh cetak-eppos.bat, klik dua kali di PC kasir, biarkan jendela terbuka, lalu Cetak lagi. Jangan pakai dialog Chrome — hasilnya kepotong.",
+    "Chrome belum diizinkan akses ke 127.0.0.1 (meski jendela SIAP terbuka). Klik ikon kisi/gembok di kiri URL → Izinkan Local network / Localhost, lalu Cetak lagi.",
   );
 }
 
@@ -403,20 +420,23 @@ export default function NotaJualPage() {
   }, [id]);
 
   const [layanan, setLayanan] = useState<StatusLayanan>("cek");
+  const [mencetak, setMencetak] = useState(false);
 
   useEffect(() => {
     let hidup = true;
     const cek = () => {
-      void cekLayananCetak().then((s) => {
+      void cekLayananCetak(layanan === "siap" ? 4000 : 15000).then((s) => {
         if (hidup) setLayanan(s);
       });
     };
     cek();
-    const timer = window.setInterval(cek, 8000);
+    const timer = window.setInterval(cek, 10000);
     return () => {
       hidup = false;
       window.clearInterval(timer);
     };
+    // sengaja tidak depend ke layanan agar interval stabil
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -474,10 +494,36 @@ export default function NotaJualPage() {
       <style>{gaya}</style>
       <div className="no-print mb-1 flex flex-wrap items-center gap-2">
         <button
-          onClick={() => void cetakNota(isiEscpos).then(() => cekLayananCetak().then(setLayanan))}
-          className="bg-orange-600 text-white px-4 py-2 rounded-lg text-sm"
+          type="button"
+          disabled={mencetak}
+          onClick={() => {
+            setMencetak(true);
+            void cetakNota(isiEscpos)
+              .then(() => cekLayananCetak(15000).then(setLayanan))
+              .finally(() => setMencetak(false));
+          }}
+          className="bg-orange-600 text-white px-4 py-2 rounded-lg text-sm disabled:opacity-60"
         >
-          Cetak nota
+          {mencetak ? "Menyambung..." : "Cetak nota"}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            pesanKertas("Meminta izin Chrome ke layanan lokal... klik Izinkan jika muncul.");
+            void cekLayananCetak(20000).then((s) => {
+              setLayanan(s);
+              pesanKertas(
+                s === "siap"
+                  ? "Terhubung. Silakan Cetak nota."
+                  : s === "lama"
+                    ? "Layanan lama terdeteksi. Tutup kertas-nota.exe, jalankan cetak-eppos.bat baru."
+                    : "Belum terhubung. Pastikan jendela SIAP terbuka, lalu izinkan Local network di ikon kiri URL Chrome.",
+              );
+            });
+          }}
+          className="rounded-lg border border-orange-600 px-3 py-2 text-sm text-orange-800"
+        >
+          Hubungkan layanan
         </button>
         <a
           href="/cetak-eppos.bat"
@@ -490,7 +536,7 @@ export default function NotaJualPage() {
           type="button"
           onClick={() => {
             const mm = ukurTinggiNota(setelan);
-            pesanKertas("Cadangan dialog Chrome — sering kepotong di EPPOS. Utamakan cetak-eppos.bat.");
+            pesanKertas("Cadangan dialog Chrome — sering kepotong di EPPOS.");
             cetakLewatIframe(setelan, mm);
           }}
           className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-600"
@@ -505,14 +551,15 @@ export default function NotaJualPage() {
       >
         {labelLayanan}
       </p>
-      <p id="pesan-kertas-nota" className="no-print mb-1 text-xs text-gray-700" />
+      <p id="pesan-kertas-nota" className="no-print mb-1 text-xs font-medium text-gray-800" />
       <p className="no-print mb-4 text-xs text-gray-500">
-        Foto kepotong = masih dialog Chrome. Di PC kasir: unduh{" "}
+        Jendela PowerShell sudah SIAP saja belum cukup: Chrome harus mengizinkan akses ke 127.0.0.1.
+        Klik <strong>Hubungkan layanan</strong> atau <strong>Cetak nota</strong>, lalu di popup Chrome pilih{" "}
+        <strong>Izinkan</strong>. Atau ikon di kiri URL → Local network / localhost → Allow. Unduh ulang{" "}
         <a href="/cetak-eppos.bat" download className="text-orange-700 underline">
           cetak-eppos.bat
-        </a>
-        , klik dua kali, biarkan jendela terbuka, izinkan jaringan lokal di Chrome, lalu Cetak nota.
-        Tutup <code className="rounded bg-gray-100 px-1">kertas-nota.exe</code> lama jika masih jalan. Setelan di{" "}
+        </a>{" "}
+        jika perlu. Setelan di{" "}
         <Link href="/pengaturan" className="text-orange-700 underline">
           Data toko
         </Link>

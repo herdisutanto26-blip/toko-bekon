@@ -118,14 +118,19 @@ try {
 }
 Write-Host "SIAP. Jangan tutup jendela ini. Kembali ke Chrome dan klik Cetak nota."
 
+function Set-Cors($respon) {
+  $respon.Headers.Set("Access-Control-Allow-Origin", "*")
+  $respon.Headers.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+  $respon.Headers.Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+  $respon.Headers.Set("Access-Control-Allow-Private-Network", "true")
+  $respon.Headers.Set("Access-Control-Allow-Local-Network", "true")
+}
+
 function Write-Json($ctx, $status, $obj) {
   $json = ($obj | ConvertTo-Json -Compress)
   $buf = [Text.Encoding]::UTF8.GetBytes($json)
   $ctx.Response.StatusCode = $status
-  $ctx.Response.Headers.Add("Access-Control-Allow-Origin", "*")
-  $ctx.Response.Headers.Add("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-  $ctx.Response.Headers.Add("Access-Control-Allow-Headers", "Content-Type")
-  $ctx.Response.Headers.Add("Access-Control-Allow-Private-Network", "true")
+  Set-Cors $ctx.Response
   $ctx.Response.ContentType = "application/json; charset=utf-8"
   $ctx.Response.ContentLength64 = $buf.Length
   $ctx.Response.OutputStream.Write($buf, 0, $buf.Length)
@@ -139,10 +144,8 @@ while ($listener.IsListening) {
     $path = $req.Url.AbsolutePath.TrimEnd("/").ToLowerInvariant()
     if ($req.HttpMethod -eq "OPTIONS") {
       $ctx.Response.StatusCode = 204
-      $ctx.Response.Headers.Add("Access-Control-Allow-Origin", "*")
-      $ctx.Response.Headers.Add("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-      $ctx.Response.Headers.Add("Access-Control-Allow-Headers", "Content-Type")
-      $ctx.Response.Headers.Add("Access-Control-Allow-Private-Network", "true")
+      Set-Cors $ctx.Response
+      $ctx.Response.ContentLength64 = 0
       $ctx.Response.Close()
       continue
     }
