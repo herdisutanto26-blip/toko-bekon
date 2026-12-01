@@ -105,8 +105,12 @@ async function panggilProgram(path: string, init: RequestInit, ms: number): Prom
   }
 }
 
-/** True bila program cetak di PC kasir sedang jalan. */
-async function programSiap(ms = 1200): Promise<boolean> {
+/**
+ * True bila program cetak di PC kasir sedang jalan.
+ * Batas tunggu panjang: kalau program mati, koneksi ditolak seketika; yang lama hanya
+ * saat Chrome menampilkan izin "akses jaringan lokal" pertama kali (menunggu kasir klik Izinkan).
+ */
+async function programSiap(ms = 30000): Promise<boolean> {
   const r = await panggilProgram("/status", { method: "GET" }, ms);
   if (!r?.ok) return false;
   const json = (await r.json().catch(() => null)) as { cetak?: boolean } | null;
@@ -243,6 +247,7 @@ export default function NotaJualPage() {
   const [profil, setProfil] = useState<Profil | null>(null);
   const [cara, setCara] = useState("");
   const [siapCetak, setSiapCetak] = useState(false);
+  const [program, setProgram] = useState<"cek" | "aktif" | "mati">("cek");
   const halaman = lebarHalamanPos(setelan);
   const gaya = gayaNotaPos(setelan);
 
@@ -306,6 +311,16 @@ export default function NotaJualPage() {
   }, [id]);
 
   useEffect(() => {
+    let hidup = true;
+    void programSiap().then((ok) => {
+      if (hidup) setProgram(ok ? "aktif" : "mati");
+    });
+    return () => {
+      hidup = false;
+    };
+  }, []);
+
+  useEffect(() => {
     if (!nota || !siapCetak) return;
     const q = new URLSearchParams(window.location.search);
     if (q.get("cetak") !== "1") return;
@@ -360,6 +375,15 @@ export default function NotaJualPage() {
       >
         Cetak nota
       </button>
+      <p
+        className={`no-print mb-1 text-xs ${program === "aktif" ? "text-green-700" : program === "mati" ? "text-amber-800" : "text-gray-500"}`}
+      >
+        {program === "aktif"
+          ? "✓ Program cetak aktif — nota langsung ke printer tanpa dialog."
+          : program === "mati"
+            ? "Program cetak tidak terhubung — cetak memakai dialog. Pasang/jalankan program cetak di bawah, lalu muat ulang."
+            : "Memeriksa program cetak…"}
+      </p>
       <p id="pesan-kertas-nota" className="no-print mb-1 text-xs text-gray-700" />
       <p className="no-print mb-4 text-xs text-gray-500">
         Kalau{" "}

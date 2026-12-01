@@ -1,36 +1,46 @@
 # Layanan cetak mentah standar POS-80 / EPPOS untuk Toko Bekon.
 # Jalankan sekali: cetak-eppos.bat (akan dipasang ke Startup Windows).
 
+param([switch]$Latar)
+
 $ErrorActionPreference = "Stop"
 $Port = 47321
 
-# Pasang ke folder tetap + Startup agar tiap nyala PC otomatis jalan.
-try {
-  $dir = Join-Path $env:LOCALAPPDATA "TokoBekon"
-  New-Item -ItemType Directory -Force -Path $dir | Out-Null
-  $targetPs1 = Join-Path $dir "cetak-eppos.ps1"
-  if ($PSCommandPath -and (Test-Path $PSCommandPath)) {
-    Copy-Item -Force $PSCommandPath $targetPs1
-  }
-  $bat = @"
-@echo off
-title Toko Bekon - Cetak EPPOS
-powershell -NoProfile -WindowStyle Normal -ExecutionPolicy Bypass -File "$targetPs1"
+# Pemasangan (jalan dari cetak-eppos.bat): salin ke folder tetap, daftarkan ke Startup
+# lewat peluncur .vbs supaya berjalan TERSEMBUNYI, lalu jalankan versi tersembunyi itu.
+if (-not $Latar) {
+  try {
+    $dir = Join-Path $env:LOCALAPPDATA "TokoBekon"
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $targetPs1 = Join-Path $dir "cetak-eppos.ps1"
+    if ($PSCommandPath -and (Test-Path $PSCommandPath) -and ($PSCommandPath -ne $targetPs1)) {
+      Copy-Item -Force $PSCommandPath $targetPs1
+    }
+    $vbs = @"
+Set sh = CreateObject("WScript.Shell")
+sh.Run "powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""$targetPs1"" -Latar", 0, False
 "@
-  $batPath = Join-Path $dir "cetak-eppos.bat"
-  Set-Content -Path $batPath -Value $bat -Encoding ASCII
-  $startup = [Environment]::GetFolderPath("Startup")
-  $lnkPath = Join-Path $startup "TokoBekon-CetakEPPOS.lnk"
-  $w = New-Object -ComObject WScript.Shell
-  $sc = $w.CreateShortcut($lnkPath)
-  $sc.TargetPath = $batPath
-  $sc.WorkingDirectory = $dir
-  $sc.WindowStyle = 1
-  $sc.Description = "Layanan cetak POS-80 Toko Bekon"
-  $sc.Save()
-  Write-Host "Dipasang otomatis saat Windows start: $lnkPath"
-} catch {
-  Write-Host "Catatan: gagal pasang Startup ($_). Layanan tetap jalan sekarang."
+    $vbsPath = Join-Path $dir "cetak-eppos.vbs"
+    Set-Content -Path $vbsPath -Value $vbs -Encoding ASCII
+    $startup = [Environment]::GetFolderPath("Startup")
+    $lnkPath = Join-Path $startup "TokoBekon-CetakEPPOS.lnk"
+    $w = New-Object -ComObject WScript.Shell
+    $sc = $w.CreateShortcut($lnkPath)
+    $sc.TargetPath = Join-Path $env:WINDIR "System32\wscript.exe"
+    $sc.Arguments = '"' + $vbsPath + '"'
+    $sc.WorkingDirectory = $dir
+    $sc.Description = "Layanan cetak Toko Bekon (tersembunyi)"
+    $sc.Save()
+    Start-Process -FilePath (Join-Path $env:WINDIR "System32\wscript.exe") -ArgumentList ('"' + $vbsPath + '"')
+    Write-Host ""
+    Write-Host "SELESAI. Program cetak Toko Bekon sudah berjalan di latar belakang"
+    Write-Host "dan akan jalan sendiri setiap Windows menyala. Jendela ini boleh ditutup."
+    Write-Host "Cek: buka http://127.0.0.1:$Port/ di Chrome -> harus tertulis SIAP."
+    Start-Sleep -Seconds 8
+    exit 0
+  } catch {
+    Write-Host "Catatan: gagal pasang latar belakang ($_). Layanan jalan di jendela ini; jangan ditutup."
+  }
 }
 
 Add-Type -TypeDefinition @"
