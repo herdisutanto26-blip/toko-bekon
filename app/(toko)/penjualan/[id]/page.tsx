@@ -8,7 +8,7 @@ import { useSetelanPos } from "@/components/SetelanPos";
 import { db } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { labelProyek, sisaTagihan } from "@/lib/format";
-import { gayaNotaPos, tinggiKertasPos, type SetelanPos } from "@/lib/pos-cetak";
+import { cssHalamanPos, gayaNotaPos, tinggiKertasPos, type SetelanPos } from "@/lib/pos-cetak";
 import { supabase } from "@/lib/supabase";
 
 type Nota = {
@@ -84,7 +84,7 @@ function tulisTinggiKertas(setelan: SetelanPos, mm: number) {
     slot.id = "ukuran-kertas-nota";
   }
   document.body.appendChild(slot);
-  slot.textContent = `@media print { @page { size: ${setelan.lebar}mm ${mm}mm; margin: 0; } }`;
+  slot.textContent = cssHalamanPos(setelan.lebar, mm);
 }
 
 function ukurNota(setelan: SetelanPos) {
@@ -98,7 +98,7 @@ function ukurNota(setelan: SetelanPos) {
   document.body.appendChild(salin);
   const px = salin.getBoundingClientRect().height;
   salin.remove();
-  const mm = tinggiKertasPos(px, setelan.marginAtas, setelan.marginBawah);
+  const mm = tinggiKertasPos(px, setelan.marginAtas, setelan.marginBawah, setelan.lebar);
   tulisTinggiKertas(setelan, mm);
   return mm;
 }
@@ -155,8 +155,8 @@ async function cetakNota(setelan: SetelanPos) {
   tulisTinggiKertas(setelan, mm);
   pesanKertas(
     ok
-      ? `Kertas Nota ${mm} sudah dipilih. Di dialog, Ukuran kertas harus Nota ${mm}.`
-      : `Program printer belum tersambung. Di dialog, ubah Ukuran kertas menjadi Nota ${mm}, Margin menjadi None, lalu cetak.`
+      ? `Kertas Nota ${mm} sudah dipilih. Di dialog, Ukuran kertas harus Nota ${mm}, Orientasi Portrait.`
+      : `Program printer belum tersambung. Di dialog, ubah Ukuran kertas menjadi Nota ${mm}, Orientasi Portrait, Margin menjadi None, lalu cetak.`
   );
   window.print();
 }

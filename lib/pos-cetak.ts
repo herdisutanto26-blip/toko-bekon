@@ -111,8 +111,21 @@ ${kelas} .meta-kunci {
 `.trim();
 }
 
-export function tinggiKertasPos(tinggiPx: number, marginAtas: number, marginBawah: number) {
+export function tinggiKertasPos(
+  tinggiPx: number,
+  marginAtas: number,
+  marginBawah: number,
+  lebar = SETELAN_POS_BAWAAN.lebar,
+) {
   const isi = Math.ceil((tinggiPx * 25.4) / 96) + marginAtas + marginBawah + 1;
   if (isi > 200) return isi <= 210 ? 210 : 297;
-  return Math.max(60, Math.ceil(isi / 5) * 5);
+  // Tinggi harus >= lebar supaya Chrome/printer tidak memutar jadi landscape.
+  const bulat = Math.max(60, Math.ceil(isi / 5) * 5);
+  return Math.max(lebar, bulat);
+}
+
+/** CSS @page portrait: width x height, tinggi selalu >= lebar. */
+export function cssHalamanPos(lebar: number, tinggi: number) {
+  const aman = Math.max(lebar, tinggi);
+  return `@media print { @page { size: ${lebar}mm ${aman}mm; margin: 0; } }`;
 }
