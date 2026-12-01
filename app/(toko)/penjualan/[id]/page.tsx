@@ -79,7 +79,7 @@ const GAYA_NOTA = `
   width: 72mm !important;
   max-width: 72mm !important;
   margin: 0 auto !important;
-  padding: 0 10mm !important;
+  padding: 0 13mm !important;
   box-sizing: border-box !important;
   border: none !important;
   border-radius: 0 !important;
@@ -87,9 +87,9 @@ const GAYA_NOTA = `
   background: #fff !important;
   color: #000 !important;
   font-family: Arial, Helvetica, sans-serif !important;
-  font-size: 13px !important;
+  font-size: 11.5px !important;
   font-weight: 400 !important;
-  line-height: 1.2 !important;
+  line-height: 1.15 !important;
   letter-spacing: 0 !important;
   -webkit-font-smoothing: none !important;
   -moz-osx-font-smoothing: unset !important;
@@ -113,6 +113,7 @@ const GAYA_NOTA = `
   width: auto !important;
   filter: brightness(0) !important;
 }
+.nota-pos .flex { gap: 0.6mm !important; }
 .nota-pos .mb-1 { margin-bottom: 0.4mm !important; }
 .nota-pos .mt-1 { margin-top: 0 !important; }
 .nota-pos .garis-nota {
@@ -122,7 +123,7 @@ const GAYA_NOTA = `
 `.trim();
 
 function tinggiNota(px: number) {
-  const isi = Math.ceil((px * 25.4) / 96 + 2);
+  const isi = Math.ceil((px * 25.4) / 96);
   if (isi > 200) return isi <= 210 ? 210 : 297;
   return Math.max(80, Math.ceil(isi / 10) * 10);
 }
