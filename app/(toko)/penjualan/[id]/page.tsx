@@ -123,9 +123,9 @@ const GAYA_NOTA = `
 `.trim();
 
 function tinggiNota(px: number) {
-  const isi = Math.ceil((px * 25.4) / 96);
+  const isi = Math.ceil((px * 25.4) / 96) + 4;
   if (isi > 200) return isi <= 210 ? 210 : 297;
-  return Math.max(80, Math.ceil(isi / 10) * 10);
+  return Math.max(60, Math.ceil(isi / 10) * 10);
 }
 
 function tulisTinggiKertas(mm: number) {
@@ -174,7 +174,7 @@ async function kirimTinggi(url: string, mm: number, ms: number, loopback: boolea
 }
 
 async function siapkanKertas(mm: number) {
-  if (!mm) return;
+  if (!mm) return false;
   let tunggu = 2500;
   try {
     const izin = await navigator.permissions.query({ name: "loopback-network" as PermissionName });
@@ -185,16 +185,22 @@ async function siapkanKertas(mm: number) {
   }
   if (tunggu > 0) {
     const lokal = await kirimTinggi("http://127.0.0.1:47321/kertas", mm, tunggu, true);
-    if (lokal) return;
+    if (lokal) return true;
   }
   if (location.hostname === "localhost" || location.hostname === "127.0.0.1") {
-    await kirimTinggi("/api/kertas-nota", mm, 4000, false);
+    return kirimTinggi("/api/kertas-nota", mm, 4000, false);
   }
+  return false;
 }
 
 async function cetakNota() {
-  const mm = ukurNota();
-  await siapkanKertas(mm);
+  let mm = ukurNota();
+  const ok = await siapkanKertas(mm);
+  if (!ok && mm < 80) {
+    mm = 80;
+    tulisTinggiKertas(mm);
+    await siapkanKertas(mm);
+  }
   window.print();
 }
 
