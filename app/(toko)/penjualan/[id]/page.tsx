@@ -79,7 +79,8 @@ const GAYA_NOTA = `
   width: 72mm !important;
   max-width: 72mm !important;
   margin: 0 auto !important;
-  padding: 0 1.5mm 0 !important;
+  padding: 0 10mm !important;
+  box-sizing: border-box !important;
   border: none !important;
   border-radius: 0 !important;
   box-shadow: none !important;
@@ -199,7 +200,7 @@ async function cetakNota() {
 function Meta({ k, v }: { k: string; v: string }) {
   return (
     <div className="flex gap-1">
-      <span className="w-[5.5rem] shrink-0 whitespace-nowrap">{k}</span>
+      <span className="w-[18mm] shrink-0 whitespace-nowrap">{k}</span>
       <span className="shrink-0">:</span>
       <span className="min-w-0 flex-1 break-words">{v}</span>
     </div>
@@ -337,7 +338,7 @@ export default function NotaJualPage() {
           html:has(.nota-pos) main,
           html:has(.nota-pos) main > div {
             display: block !important;
-            width: 80mm !important;
+            width: 72mm !important;
             height: auto !important;
             min-height: 0 !important;
             max-height: none !important;
