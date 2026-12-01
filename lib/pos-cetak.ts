@@ -10,13 +10,13 @@ export type SetelanPos = {
 
 export const SETELAN_POS_BAWAAN: SetelanPos = {
   lebar: 80,
-  marginKiri: 2,
-  marginKanan: 2,
-  marginAtas: 1,
-  marginBawah: 2,
+  marginKiri: 3,
+  marginKanan: 1,
+  marginAtas: 0.5,
+  marginBawah: 1,
 };
 
-const KUNCI = "toko-pos-cetak";
+const KUNCI = "toko-pos-cetak-v2";
 
 function angka(nilai: unknown, cadangan: number, min: number, max: number) {
   const n = Number(nilai);
@@ -24,9 +24,15 @@ function angka(nilai: unknown, cadangan: number, min: number, max: number) {
   return Math.min(max, Math.max(min, Math.round(n * 10) / 10));
 }
 
+/** Lebar area cetak aman: 72 mm untuk roll 80, 48 mm untuk roll 58. */
+export function lebarHalamanPos(setelan: Pick<SetelanPos, "lebar">) {
+  return setelan.lebar <= 58 ? 48 : 72;
+}
+
 export function normalisasiSetelanPos(mentah: Partial<SetelanPos> | null | undefined): SetelanPos {
   const lebar = mentah?.lebar === 58 ? 58 : 80;
-  const maxSamping = Math.max(1, Math.floor(lebar / 4));
+  const halaman = lebarHalamanPos({ lebar });
+  const maxSamping = Math.max(1, Math.floor(halaman / 4));
   return {
     lebar,
     marginKiri: angka(mentah?.marginKiri, SETELAN_POS_BAWAAN.marginKiri, 0, maxSamping),
@@ -52,17 +58,19 @@ export function simpanSetelanPos(setelan: SetelanPos) {
   return bersih;
 }
 
-/** Lebar area tulis = lebar kertas dikurangi margin kiri/kanan. */
+/** Lebar area tulis = area cetak dikurangi margin kiri/kanan. */
 export function lebarIsiPos(setelan: SetelanPos) {
-  return Math.max(40, setelan.lebar - setelan.marginKiri - setelan.marginKanan);
+  const s = normalisasiSetelanPos(setelan);
+  return Math.max(40, lebarHalamanPos(s) - s.marginKiri - s.marginKanan);
 }
 
 export function gayaNotaPos(setelan: SetelanPos, kelas = ".nota-pos") {
   const s = normalisasiSetelanPos(setelan);
+  const halaman = lebarHalamanPos(s);
   return `
 ${kelas} {
-  width: ${s.lebar}mm !important;
-  max-width: ${s.lebar}mm !important;
+  width: ${halaman}mm !important;
+  max-width: ${halaman}mm !important;
   margin: 0 !important;
   padding: ${s.marginAtas}mm ${s.marginKanan}mm ${s.marginBawah}mm ${s.marginKiri}mm !important;
   box-sizing: border-box !important;
@@ -72,9 +80,9 @@ ${kelas} {
   background: #fff !important;
   color: #000 !important;
   font-family: Arial, Helvetica, sans-serif !important;
-  font-size: ${s.lebar <= 58 ? 10.5 : 11.5}px !important;
+  font-size: ${s.lebar <= 58 ? 10.5 : 12}px !important;
   font-weight: 400 !important;
-  line-height: 1.15 !important;
+  line-height: 1.12 !important;
   letter-spacing: 0 !important;
   -webkit-font-smoothing: none !important;
   -moz-osx-font-smoothing: unset !important;
@@ -115,17 +123,16 @@ export function tinggiKertasPos(
   tinggiPx: number,
   marginAtas: number,
   marginBawah: number,
-  lebar = SETELAN_POS_BAWAAN.lebar,
+  lebarHalaman = 72,
 ) {
   const isi = Math.ceil((tinggiPx * 25.4) / 96) + marginAtas + marginBawah + 1;
   if (isi > 200) return isi <= 210 ? 210 : 297;
-  // Tinggi harus >= lebar supaya Chrome/printer tidak memutar jadi landscape.
-  const bulat = Math.max(60, Math.ceil(isi / 5) * 5);
-  return Math.max(lebar, bulat);
+  // Tinggi harus >= lebar halaman supaya Chrome/printer tidak memutar jadi landscape.
+  const bulat = Math.max(50, Math.ceil(isi / 5) * 5);
+  return Math.max(lebarHalaman, bulat);
 }
 
-/** CSS @page portrait: width x height, tinggi selalu >= lebar. */
-export function cssHalamanPos(lebar: number, tinggi: number) {
-  const aman = Math.max(lebar, tinggi);
-  return `@media print { @page { size: ${lebar}mm ${aman}mm; margin: 0; } }`;
+/** CSS @page portrait: width x height, tinggi selalu >= lebar halaman. */
+export function cssHalamanPos(lebarHalaman: number, tinggi: number) {
+  return `@media print { @page { size: ${lebarHalaman}mm ${Math.max(lebarHalaman, tinggi)}mm; margin: 0; } }`;
 }

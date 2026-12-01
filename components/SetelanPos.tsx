@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import {
   SETELAN_POS_BAWAAN,
   bacaSetelanPos,
+  lebarHalamanPos,
   lebarIsiPos,
   normalisasiSetelanPos,
   simpanSetelanPos,
@@ -73,7 +74,8 @@ export function FormSetelanPos({
   onSimpan?: (setelan: SetelanPos) => void;
 }) {
   const [pesan, setPesan] = useState("");
-  const maxSamping = Math.max(1, Math.floor(setelan.lebar / 4));
+  const halaman = lebarHalamanPos(setelan);
+  const maxSamping = Math.max(1, Math.floor(halaman / 4));
   const isi = lebarIsiPos(setelan);
 
   function ubah(bagian: Partial<SetelanPos>) {
@@ -100,7 +102,7 @@ export function FormSetelanPos({
   return (
     <div className="space-y-3">
       <div>
-        <p className="mb-1 text-sm font-medium text-gray-800">Lebar kertas</p>
+        <p className="mb-1 text-sm font-medium text-gray-800">Lebar roll kertas</p>
         <div className="flex gap-2">
           {([80, 58] as LebarKertasPos[]).map((lebar) => (
             <button
@@ -117,17 +119,20 @@ export function FormSetelanPos({
             </button>
           ))}
         </div>
+        <p className="mt-1 text-xs text-gray-600">
+          Area cetak aman {halaman} mm (bukan lebar roll penuh, supaya tepi tidak terpotong printer).
+        </p>
       </div>
 
       <SliderMargin
-        label="Margin kiri"
+        label="Margin kiri (naikkan jika kiri terpotong)"
         nilai={setelan.marginKiri}
         min={0}
         max={maxSamping}
         onChange={(marginKiri) => ubah({ marginKiri })}
       />
       <SliderMargin
-        label="Margin kanan"
+        label="Margin kanan (turunkan jika kanan kosong)"
         nilai={setelan.marginKanan}
         min={0}
         max={maxSamping}
@@ -141,7 +146,7 @@ export function FormSetelanPos({
         onChange={(marginAtas) => ubah({ marginAtas })}
       />
       <SliderMargin
-        label="Margin bawah"
+        label="Margin bawah (turunkan jika struk pendek / sisa kosong)"
         nilai={setelan.marginBawah}
         min={0}
         max={15}
@@ -149,7 +154,7 @@ export function FormSetelanPos({
       />
 
       <p className="text-xs text-gray-600">
-        Area tulis sekitar {isi.toFixed(1)} mm dari kertas {setelan.lebar} mm.
+        Area tulis sekitar {isi.toFixed(1)} mm dari area cetak {halaman} mm (roll {setelan.lebar} mm).
       </p>
 
       {pesan && <p className="text-sm text-green-700">{pesan}</p>}

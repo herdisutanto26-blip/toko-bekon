@@ -5,7 +5,7 @@ import { Merek } from "@/components/Merek";
 import { FormSetelanPos, useSetelanPos } from "@/components/SetelanPos";
 import { db } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { gayaNotaPos } from "@/lib/pos-cetak";
+import { gayaNotaPos, lebarHalamanPos } from "@/lib/pos-cetak";
 
 type Profil = {
   alamat: string;
@@ -48,6 +48,7 @@ function PratinjauNota({
   profil: Profil;
 }) {
   const gaya = gayaNotaPos(setelan, ".nota-pratinjau");
+  const halaman = lebarHalamanPos(setelan);
   const ucapan = (profil.ucapan.trim() || "Terima kasih telah berbelanja!").trim();
   const ig = profil.instagram.trim();
 
@@ -56,7 +57,10 @@ function PratinjauNota({
       <style>{gaya}</style>
       <div
         className="nota-pratinjau mx-auto max-w-full border border-gray-200 bg-white font-mono text-[11px] leading-snug"
-        style={{ width: `${setelan.lebar}mm` }}
+        style={{
+          width: `${halaman}mm`,
+          padding: `${setelan.marginAtas}mm ${setelan.marginKanan}mm ${setelan.marginBawah}mm ${setelan.marginKiri}mm`,
+        }}
       >
         <div className="mb-1 flex justify-center">
           <Merek logo="h-8 w-auto" nama="text-sm" />

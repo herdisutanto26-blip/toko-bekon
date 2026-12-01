@@ -8,7 +8,7 @@ import { useSetelanPos } from "@/components/SetelanPos";
 import { db } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { labelProyek, sisaTagihan } from "@/lib/format";
-import { cssHalamanPos, gayaNotaPos, tinggiKertasPos, type SetelanPos } from "@/lib/pos-cetak";
+import { cssHalamanPos, gayaNotaPos, lebarHalamanPos, tinggiKertasPos, type SetelanPos } from "@/lib/pos-cetak";
 import { supabase } from "@/lib/supabase";
 
 type Nota = {
@@ -84,21 +84,22 @@ function tulisTinggiKertas(setelan: SetelanPos, mm: number) {
     slot.id = "ukuran-kertas-nota";
   }
   document.body.appendChild(slot);
-  slot.textContent = cssHalamanPos(setelan.lebar, mm);
+  slot.textContent = cssHalamanPos(lebarHalamanPos(setelan), mm);
 }
 
 function ukurNota(setelan: SetelanPos) {
   const nota = document.querySelector<HTMLElement>(".nota-pos");
   if (!nota) return 0;
+  const halaman = lebarHalamanPos(setelan);
   const salin = nota.cloneNode(true) as HTMLElement;
   salin.classList.remove("nota-pos");
   salin.classList.add("nota-ukur");
   salin.setAttribute("aria-hidden", "true");
-  salin.style.cssText = `position:fixed;left:0;top:0;width:${setelan.lebar}mm;visibility:hidden;pointer-events:none;`;
+  salin.style.cssText = `position:fixed;left:0;top:0;width:${halaman}mm;visibility:hidden;pointer-events:none;`;
   document.body.appendChild(salin);
   const px = salin.getBoundingClientRect().height;
   salin.remove();
-  const mm = tinggiKertasPos(px, setelan.marginAtas, setelan.marginBawah, setelan.lebar);
+  const mm = tinggiKertasPos(px, setelan.marginAtas, setelan.marginBawah, halaman);
   tulisTinggiKertas(setelan, mm);
   return mm;
 }
@@ -197,6 +198,7 @@ export default function NotaJualPage() {
   const [profil, setProfil] = useState<Profil | null>(null);
   const [cara, setCara] = useState("");
   const [siapCetak, setSiapCetak] = useState(false);
+  const halaman = lebarHalamanPos(setelan);
   const gaya = gayaNotaPos(setelan);
 
   useEffect(() => {
@@ -296,6 +298,7 @@ export default function NotaJualPage() {
   return (
     <div>
       <style>{`
+        ${gaya}
         @media print {
           html:has(.nota-pos),
           html:has(.nota-pos) body,
@@ -304,7 +307,7 @@ export default function NotaJualPage() {
           html:has(.nota-pos) main,
           html:has(.nota-pos) main > div {
             display: block !important;
-            width: ${setelan.lebar}mm !important;
+            width: ${halaman}mm !important;
             height: auto !important;
             min-height: 0 !important;
             max-height: none !important;
@@ -315,7 +318,6 @@ export default function NotaJualPage() {
             background: #fff !important;
             border: 0 !important;
           }
-          ${gaya}
         }
         ${gayaNotaPos(setelan, ".nota-ukur")}
       `}</style>
@@ -324,7 +326,7 @@ export default function NotaJualPage() {
       </button>
       <p id="pesan-kertas-nota" className="no-print mb-1 text-xs text-gray-700" />
       <p className="no-print mb-4 text-xs text-gray-500">
-        Kertas printer POS {setelan.lebar} mm. Margin dan data toko diatur di{" "}
+        Roll {setelan.lebar} mm · area cetak {halaman} mm. Margin dan data toko diatur di{" "}
         <Link href="/pengaturan" className="text-orange-700 underline">
           Data toko
         </Link>
@@ -332,7 +334,10 @@ export default function NotaJualPage() {
       </p>
       <div
         className="nota-pos mx-auto max-w-full bg-white border border-gray-200 font-mono text-[11px] leading-snug"
-        style={{ width: `${setelan.lebar}mm` }}
+        style={{
+          width: `${halaman}mm`,
+          padding: `${setelan.marginAtas}mm ${setelan.marginKanan}mm ${setelan.marginBawah}mm ${setelan.marginKiri}mm`,
+        }}
       >
         <div className="mb-1 flex justify-center">
           <Merek logo="h-8 w-auto" nama="text-sm" />
