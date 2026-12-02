@@ -6,6 +6,16 @@ param([switch]$Latar)
 $ErrorActionPreference = "Stop"
 $Port = 47321
 
+$DirLog = Join-Path $env:LOCALAPPDATA "TokoBekon"
+function Tulis-Log($teks) {
+  try {
+    New-Item -ItemType Directory -Force -Path $DirLog | Out-Null
+    $f = Join-Path $DirLog "cetak-eppos.log"
+    if ((Test-Path $f) -and ((Get-Item $f).Length -gt 512KB)) { Remove-Item $f -Force }
+    Add-Content -Path $f -Value ("{0:yyyy-MM-dd HH:mm:ss} {1}" -f (Get-Date), $teks)
+  } catch { }
+}
+
 # Pemasangan (jalan dari cetak-eppos.bat): salin ke folder tetap, daftarkan ke Startup
 # lewat peluncur .vbs supaya berjalan TERSEMBUNYI, lalu jalankan versi tersembunyi itu.
 if (-not $Latar) {
@@ -16,9 +26,19 @@ if (-not $Latar) {
     if ($PSCommandPath -and (Test-Path $PSCommandPath) -and ($PSCommandPath -ne $targetPs1)) {
       Copy-Item -Force $PSCommandPath $targetPs1
     }
+    # Hentikan versi lama (peluncur & program tersembunyi) sebelum memasang yang baru.
+    try {
+      Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -and ($_.CommandLine -match 'cetak-eppos\.vbs' -or ($_.CommandLine -match 'cetak-eppos\.ps1' -and $_.CommandLine -match '-Latar')) } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    } catch { }
+    # Peluncur tersembunyi + penjaga: kalau program berhenti, hidupkan lagi 5 detik kemudian.
     $vbs = @"
 Set sh = CreateObject("WScript.Shell")
-sh.Run "powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""$targetPs1"" -Latar", 0, False
+Do
+  sh.Run "powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""$targetPs1"" -Latar", 0, True
+  WScript.Sleep 5000
+Loop
 "@
     $vbsPath = Join-Path $dir "cetak-eppos.vbs"
     Set-Content -Path $vbsPath -Value $vbs -Encoding ASCII
@@ -36,6 +56,7 @@ sh.Run "powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File 
     Write-Host "SELESAI. Program cetak Toko Bekon sudah berjalan di latar belakang"
     Write-Host "dan akan jalan sendiri setiap Windows menyala. Jendela ini boleh ditutup."
     Write-Host "Cek: buka http://127.0.0.1:$Port/ di Chrome -> harus tertulis SIAP."
+    Write-Host "Kalau berhenti, program menghidupkan dirinya lagi otomatis."
     Start-Sleep -Seconds 8
     exit 0
   } catch {
@@ -121,17 +142,25 @@ function Find-EpposPrinter {
   return $printers | Select-Object -First 1
 }
 
-$Printer = Find-EpposPrinter
-if (-not $Printer) {
-  Write-Host "Printer EPPOS/POS-80 tidak ditemukan."
-  pause
-  exit 1
+# Saat Windows baru menyala, layanan printer bisa belum siap: coba ulang terus.
+$Printer = $null
+while (-not $Printer) {
+  try { $Printer = Find-EpposPrinter } catch { $Printer = $null }
+  if (-not $Printer) {
+    Write-Host "Printer belum siap / tidak ditemukan. Coba lagi 10 detik..."
+    Tulis-Log "printer belum ditemukan"
+    Start-Sleep -Seconds 10
+  }
 }
 Write-Host "Printer: $Printer"
 Write-Host "Layanan cetak: http://127.0.0.1:$Port/"
 
 try {
   $pakai = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
+  if ($Latar -and $pakai) {
+    # Sudah ada program cetak yang jalan - jangan berebut port.
+    exit 0
+  }
   foreach ($c in $pakai) {
     if ($c.OwningProcess -and $c.OwningProcess -gt 0) {
       Write-Host "Menutup proses lama PID $($c.OwningProcess) di port $Port..."
@@ -150,10 +179,12 @@ try {
 } catch {
   Write-Host "Gagal buka port $Port. Tutup kertas-nota.exe / PowerShell lama, lalu jalankan lagi."
   Write-Host $_
-  pause
+  Tulis-Log "gagal buka port: $_"
+  if (-not $Latar) { pause }
   exit 1
 }
-Write-Host "SIAP. Jangan tutup jendela ini. Kembali ke Chrome dan klik Cetak nota."
+Tulis-Log "mulai, printer $Printer"
+Write-Host "SIAP. Kembali ke Chrome dan klik Cetak nota."
 
 function Set-Cors($respon) {
   $respon.Headers.Set("Access-Control-Allow-Origin", "*")
@@ -206,7 +237,13 @@ function Get-JsonString([string]$json, [string]$key) {
 }
 
 while ($listener.IsListening) {
-  $ctx = $listener.GetContext()
+  try {
+    $ctx = $listener.GetContext()
+  } catch {
+    Tulis-Log "GetContext: $_"
+    Start-Sleep -Milliseconds 200
+    continue
+  }
   try {
     $req = $ctx.Request
     $path = $req.Url.AbsolutePath.TrimEnd('/').ToLowerInvariant()
@@ -230,7 +267,7 @@ while ($listener.IsListening) {
       $pesanUtama = if ($okCetak) {
         'Cetak berhasil dikirim ke printer. Tab/halaman ini boleh ditutup.'
       } else {
-        'SIAP — layanan cetak EPPOS jalan.'
+        'SIAP - layanan cetak EPPOS jalan.'
       }
       $html = @"
 <!DOCTYPE html>
@@ -303,7 +340,7 @@ while ($listener.IsListening) {
     if ($ok) {
       Write-Host ("cetak ok " + $bytes.Length + " byte")
       if ($inginHtml) {
-        # Redirect ke halaman sukses — hindari tab "menolak terhubung" di Chrome
+        # Redirect ke halaman sukses - hindari tab "menolak terhubung" di Chrome
         $ctx.Response.StatusCode = 302
         Set-Cors $ctx.Response
         $ctx.Response.RedirectLocation = "http://127.0.0.1:$Port/?ok=1"
@@ -313,10 +350,12 @@ while ($listener.IsListening) {
       }
     } else {
       Write-Host "cetak gagal"
+      Tulis-Log "cetak gagal ke $Printer"
       if ($inginHtml) { Write-Html $ctx 500 "<p>Gagal cetak ke $Printer</p>" } else { Write-Json $ctx 500 @{ ok = $false } }
     }
   } catch {
     Write-Host $_
+    Tulis-Log "permintaan: $_"
     try { Write-Json $ctx 500 @{ ok = $false; error = "$_" } } catch {}
   }
 }
