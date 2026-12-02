@@ -16,6 +16,35 @@ function Tulis-Log($teks) {
   } catch { }
 }
 
+# Izinkan HANYA situs Toko Bekon menghubungi program cetak ini (kebijakan Chrome & Edge),
+# supaya izin "Aplikasi di perangkat" tidak diblokir otomatis lagi.
+$SitusToko = "https://toko-bekon.vercel.app"
+function Set-IzinBrowser {
+  $hasil = @()
+  foreach ($akar in @("HKCU:\Software\Policies", "HKLM:\SOFTWARE\Policies")) {
+    foreach ($browser in @("Google\Chrome", "Microsoft\Edge")) {
+      foreach ($nama in @("LoopbackNetworkAccessAllowedForUrls", "LocalNetworkAccessAllowedForUrls")) {
+        try {
+          $kunci = Join-Path (Join-Path $akar $browser) $nama
+          if (-not (Test-Path $kunci)) { New-Item -Path $kunci -Force | Out-Null }
+          $isi = Get-ItemProperty -Path $kunci
+          $ada = $false
+          $nomor = 1
+          foreach ($pr in $isi.PSObject.Properties) {
+            if ($pr.Name -match '^\d+$') {
+              if ([string]$pr.Value -eq $SitusToko) { $ada = $true }
+              if ([int]$pr.Name -ge $nomor) { $nomor = [int]$pr.Name + 1 }
+            }
+          }
+          if (-not $ada) { New-ItemProperty -Path $kunci -Name "$nomor" -Value $SitusToko -PropertyType String -Force | Out-Null }
+          $hasil += "$akar\$browser"
+        } catch { }
+      }
+    }
+  }
+  return ($hasil | Select-Object -Unique)
+}
+
 # Pemasangan (jalan dari cetak-eppos.bat): salin ke folder tetap, daftarkan ke Startup
 # lewat peluncur .vbs supaya berjalan TERSEMBUNYI, lalu jalankan versi tersembunyi itu.
 if (-not $Latar) {
@@ -52,6 +81,12 @@ Loop
     $sc.Description = "Layanan cetak Toko Bekon (tersembunyi)"
     $sc.Save()
     Start-Process -FilePath (Join-Path $env:WINDIR "System32\wscript.exe") -ArgumentList ('"' + $vbsPath + '"')
+    $izin = Set-IzinBrowser
+    if ($izin) {
+      Write-Host "Izin Chrome untuk $SitusToko dipasang. Tutup SEMUA jendela Chrome lalu buka lagi."
+    } else {
+      Write-Host "Catatan: izin Chrome otomatis gagal dipasang; nyalakan manual 'Aplikasi di perangkat'."
+    }
     Write-Host ""
     Write-Host "SELESAI. Program cetak Toko Bekon sudah berjalan di latar belakang"
     Write-Host "dan akan jalan sendiri setiap Windows menyala. Jendela ini boleh ditutup."
