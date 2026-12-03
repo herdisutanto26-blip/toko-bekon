@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { LembarCetak } from "@/components/Cetak";
 import InputUang from "@/components/InputUang";
-import { db, rpc, semua } from "@/lib/api";
+import { db, hashPin, rpc, semua } from "@/lib/api";
 import { formatRp, pesanError, todayIso } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
 
@@ -344,7 +344,7 @@ export default function PesananForm({
   pesananId?: string;
   beli?: boolean;
   onBatal: () => void;
-  onTersimpan: (hasil: { nomor: string; penjualanId?: string; pembelianId?: string; persetujuan?: Persetujuan }) => void;
+  onTersimpan: (hasil: { nomor: string; penjualanId?: string; pembelianId?: string; persetujuan?: Persetujuan; dihapus?: boolean }) => void;
 }) {
   const { user } = useAuth();
   const [produk, setProduk] = useState<ProdukRingkas[]>([]);
@@ -362,6 +362,8 @@ export default function PesananForm({
   const [saving, setSaving] = useState(false);
   const [siap, setSiap] = useState(!pesananId);
   const [menuCetak, setMenuCetak] = useState(false);
+  const [mintaPin, setMintaPin] = useState(false);
+  const [pin, setPin] = useState("");
 
   useEffect(() => {
     const selesai = () => { delete document.body.dataset.cetak; };
@@ -445,9 +447,9 @@ export default function PesananForm({
     [baris]
   );
 
-  const terkunci = beli && persetujuan !== "belum";
-  const bolehCetak = !beli || persetujuan === "disetujui";
   const kepala = user?.peran === "admin";
+  const terkunci = beli && persetujuan !== "belum" && !kepala;
+  const bolehCetak = !beli || persetujuan === "disetujui";
   const isiBarang = baris.filter((b) => b.produk_id && Number(b.qty) > 0);
   const stokFisikSiap = isiBarang.length > 0 && isiBarang.every((b) => b.stokFisik.trim() !== "" && Number(b.stokFisik.replace(",", ".")) >= 0);
 
@@ -481,12 +483,27 @@ export default function PesananForm({
       setError("Pilih supplier");
       return;
     }
+    if (beli && persetujuan !== "belum" && !stokFisikSiap) {
+      setError("Stok fisik wajib diisi dari cek barang");
+      return;
+    }
     if (lanjut && !window.confirm(beli
       ? "Catat pesanan ini menjadi nota pembelian? Stok akan bertambah."
       : "Catat pesanan ini menjadi nota penjualan? Stok akan berkurang.")) return;
     if (beli && lanjut && persetujuan === "disetujui" && idLokal) {
       setSaving(true);
       try {
+        if (kepala) {
+          await rpc("simpan_pesanan_pembelian", {
+            id: idLokal,
+            tanggal,
+            supplier_id: pihakId,
+            catatan,
+            dicatat_oleh: user?.nama ?? "",
+            peran: "admin",
+            items,
+          });
+        }
         const pembelianId = await rpc("jadi_pembelian_dari_po", { id: idLokal, dicatat_oleh: user?.nama ?? "" });
         onTersimpan({ nomor: nomor || "tersimpan", pembelianId });
       } catch (err) {
@@ -504,6 +521,7 @@ export default function PesananForm({
         supplier_id: beli ? pihakId : undefined,
         catatan,
         dicatat_oleh: user?.nama ?? "",
+        peran: beli && kepala ? "admin" : undefined,
         items,
       });
       const { data } = await db()
@@ -536,7 +554,7 @@ export default function PesananForm({
       setError("Stok fisik wajib diisi dari cek barang");
       return;
     }
-    if (!window.confirm("Ajukan pesanan ini ke kepala toko? Setelah diajukan, isian dikunci sampai dikembalikan.")) return;
+    if (!window.confirm("Ajukan pesanan ini ke kepala toko? Setelah diajukan, isian dikunci. Kepala toko tetap bisa mengubah atau menghapus.")) return;
     setSaving(true);
     try {
       const id = await rpc("simpan_pesanan_pembelian", {
@@ -586,6 +604,43 @@ export default function PesananForm({
     }
   }
 
+  async function hapus() {
+    if (!idLokal || !user) return;
+    setError("");
+    if (!pin.trim()) {
+      setError("PIN wajib diisi");
+      return;
+    }
+    setSaving(true);
+    try {
+      const pinHash = await hashPin(pin.trim());
+      const cek = await db().from("pengguna").select("pin_hapus_hash").eq("id", user.id).eq("peran", "admin").maybeSingle();
+      if (cek.error) throw new Error(pesanError(cek.error.message));
+      const tersimpan = (cek.data as { pin_hapus_hash?: string | null } | null)?.pin_hapus_hash;
+      if (!tersimpan) {
+        setError("PIN hapus belum diatur. Atur di menu Akses & Akun.");
+        setSaving(false);
+        return;
+      }
+      if (tersimpan !== pinHash) {
+        setError("PIN salah");
+        setSaving(false);
+        return;
+      }
+      await rpc("hapus_pesanan_pembelian", {
+        id: idLokal,
+        peran: "admin",
+        pengguna_id: user.id,
+        pin_hapus_hash: pinHash,
+      });
+      setPin("");
+      onTersimpan({ nomor: nomor || "Pesanan", dihapus: true });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Gagal menghapus");
+      setSaving(false);
+    }
+  }
+
   function cetak(jenis: "harga" | "tanpa-harga") {
     setMenuCetak(false);
     document.body.dataset.cetak = jenis;
@@ -601,7 +656,7 @@ export default function PesananForm({
         <p className={`mb-3 rounded-lg px-3 py-2 text-sm ${persetujuan === "disetujui" ? "bg-green-50 text-green-800" : persetujuan === "diajukan" ? "bg-amber-50 text-amber-900" : "bg-gray-50 text-gray-600"}`}>
           {persetujuan === "belum" && "Isi stok fisik tiap barang dari cek fisik, lalu ajukan ke kepala toko. Cetak baru bisa dipakai setelah disetujui."}
           {persetujuan === "diajukan" && (kepala
-            ? `Pengajuan menunggu persetujuan${diajukanOleh ? ` dari ${diajukanOleh}` : ""}. Periksa harga dan stok, lalu setujui.`
+            ? `Pengajuan menunggu persetujuan${diajukanOleh ? ` dari ${diajukanOleh}` : ""}. Anda bisa mengubah isian, menyetujui, atau menghapus dengan PIN.`
             : "Menunggu persetujuan kepala toko. Cetak belum bisa dipakai.")}
           {persetujuan === "disetujui" && `Disetujui${disetujuiOleh ? ` oleh ${disetujuiOleh}` : ""}. Cetak tanpa harga untuk supplier. Cetak dengan harga berisi harga dan stok.`}
         </p>
@@ -730,6 +785,11 @@ export default function PesananForm({
               )}
             </div>
           )}
+          {beli && kepala && idLokal && !mintaPin && (
+            <button type="button" onClick={() => { setError(""); setMintaPin(true); }} disabled={saving || user?.latihan} className="rounded-lg border border-red-300 px-3 py-2 text-sm font-medium text-red-700 disabled:opacity-50">
+              Hapus
+            </button>
+          )}
           <button type="button" onClick={onBatal} disabled={saving} className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 disabled:opacity-50">
             Tutup
           </button>
@@ -760,6 +820,27 @@ export default function PesananForm({
           )}
         </div>
       </div>
+      {mintaPin && (
+        <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+          <p className="w-full text-right text-xs text-gray-500">PIN hapus, bukan kata sandi masuk. Atur di Akses & Akun.</p>
+          <input
+            type="password"
+            value={pin}
+            onChange={(e) => setPin(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void hapus(); } }}
+            autoFocus
+            autoComplete="off"
+            placeholder="PIN hapus"
+            className="w-36 rounded-lg border border-gray-300 px-3 py-2 text-sm"
+          />
+          <button type="button" onClick={() => { void hapus(); }} disabled={saving || !pin.trim()} className="rounded-lg bg-red-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">
+            Hapus sekarang
+          </button>
+          <button type="button" onClick={() => { setMintaPin(false); setPin(""); setError(""); }} disabled={saving} className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 disabled:opacity-50">
+            Batal
+          </button>
+        </div>
+      )}
       {bolehCetak && (
         <LembarPesanan
           beli={beli}

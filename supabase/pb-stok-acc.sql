@@ -67,7 +67,7 @@ begin
     if v_status <> 'menunggu' then
       raise exception 'Pesanan ini sudah tidak bisa diubah';
     end if;
-    if v_persetujuan <> 'belum' then
+    if v_persetujuan <> 'belum' and coalesce(payload->>'peran', '') <> 'admin' then
       raise exception 'Pesanan yang sudah diajukan tidak bisa diubah';
     end if;
     update toko.pesanan_pembelian

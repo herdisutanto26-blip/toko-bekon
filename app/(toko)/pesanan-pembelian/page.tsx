@@ -85,10 +85,12 @@ export default function PesananPembelianPage() {
     ? rows.filter((row) => row.nomor_pb.toLowerCase().includes(kata) || (row.supplier?.nama ?? "").toLowerCase().includes(kata))
     : rows;
 
-  function selesai(hasil: { nomor: string; pembelianId?: string; persetujuan?: "belum" | "diajukan" | "disetujui" }) {
+  function selesai(hasil: { nomor: string; pembelianId?: string; persetujuan?: "belum" | "diajukan" | "disetujui"; dihapus?: boolean }) {
     setTambah(false);
     setUbahId(null);
-    const pesan = hasil.pembelianId
+    const pesan = hasil.dihapus
+      ? `${hasil.nomor} dihapus.`
+      : hasil.pembelianId
       ? `${hasil.nomor} masuk ke pembelian.`
       : hasil.persetujuan === "diajukan"
         ? `${hasil.nomor} diajukan ke kepala toko.`

@@ -14,6 +14,7 @@ type Akun = {
   peran: Peran;
   aktif: boolean;
   menu_izin: string[] | null;
+  punyaPinHapus: boolean;
 };
 
 const input = "w-full border border-gray-300 rounded-lg px-3 py-2 text-sm";
@@ -32,6 +33,7 @@ export default function AksesPage() {
   const [edit, setEdit] = useState<string | null>(null);
   const [draft, setDraft] = useState<Akun | null>(null);
   const [sandiBaru, setSandiBaru] = useState("");
+  const [pinHapus, setPinHapus] = useState("");
   const [sesuaikan, setSesuaikan] = useState(false);
   const [menyimpan, setMenyimpan] = useState(false);
 
@@ -39,15 +41,25 @@ export default function AksesPage() {
     setLoading(true);
     db()
       .from("pengguna")
-      .select("id,nama,username,peran,aktif,menu_izin")
+      .select("id,nama,username,peran,aktif,menu_izin,pin_hapus_hash")
       .order("nama")
-      .then(({ data, error: err }) => {
+      .then(async ({ data, error: err }) => {
+        if (err && /pin_hapus_hash/i.test(err.message)) {
+          const ulang = await db().from("pengguna").select("id,nama,username,peran,aktif,menu_izin").order("nama");
+          setLoading(false);
+          setError(pesanError(err.message));
+          setRows(((ulang.data ?? []) as Omit<Akun, "punyaPinHapus">[]).map((row) => ({ ...row, punyaPinHapus: false })));
+          return;
+        }
         setLoading(false);
         if (err) {
           setError(pesanError(err.message));
           return;
         }
-        setRows((data ?? []) as Akun[]);
+        setRows(((data ?? []) as (Omit<Akun, "punyaPinHapus"> & { pin_hapus_hash?: string | null })[]).map(({ pin_hapus_hash, ...row }) => ({
+          ...row,
+          punyaPinHapus: Boolean(pin_hapus_hash),
+        })));
       });
   }
 
@@ -95,6 +107,7 @@ export default function AksesPage() {
     setEdit(row.id);
     setDraft({ ...row, menu_izin: row.menu_izin ? [...row.menu_izin] : null });
     setSandiBaru("");
+    setPinHapus("");
     setSesuaikan(Boolean(row.menu_izin));
     setError("");
   }
@@ -117,6 +130,10 @@ export default function AksesPage() {
       setError("Kata sandi baru minimal 4 karakter.");
       return;
     }
+    if (draft.peran === "admin" && pinHapus && pinHapus.length < 4) {
+      setError("PIN hapus minimal 4 karakter.");
+      return;
+    }
     if (sesuaikan && (draft.menu_izin ?? []).length === 0) {
       setError("Pilih minimal satu menu, atau matikan sesuaikan menu.");
       return;
@@ -130,6 +147,7 @@ export default function AksesPage() {
       menu_izin: draft.peran === "uji_karyawan" || draft.peran === "uji_kepala" ? null : sesuaikan ? draft.menu_izin ?? [] : null,
     };
     if (sandiBaru) payload.pin_hash = await hashPin(sandiBaru);
+    if (draft.peran === "admin" && pinHapus) payload.pin_hapus_hash = await hashPin(pinHapus);
     const { error: err } = await db().from("pengguna").update(payload).eq("id", draft.id);
     setMenyimpan(false);
     if (err) {
@@ -138,7 +156,12 @@ export default function AksesPage() {
     }
     setEdit(null);
     setDraft(null);
-    flash("Akun diperbarui. Kata sandi baru berlaku pada masuk berikutnya.");
+    setPinHapus("");
+    const catatan = [
+      sandiBaru ? "Kata sandi baru berlaku pada masuk berikutnya." : "",
+      pinHapus ? "PIN hapus pesanan sudah disimpan." : "",
+    ].filter(Boolean);
+    flash(catatan.length ? `Akun diperbarui. ${catatan.join(" ")}` : "Akun diperbarui.");
     muat();
   }
 
@@ -209,6 +232,11 @@ export default function AksesPage() {
                   <td className="px-4 py-3 text-gray-600">
                     {labelPeran(row.peran)}
                     {row.menu_izin && <span className="block text-xs text-orange-600">Menu khusus</span>}
+                    {row.peran === "admin" && (
+                      <span className={`block text-xs ${row.punyaPinHapus ? "text-gray-500" : "text-amber-700"}`}>
+                        {row.punyaPinHapus ? "PIN hapus sudah diatur" : "PIN hapus belum diatur"}
+                      </span>
+                    )}
                   </td>
                   <td className="px-4 py-3">{row.aktif ? "Aktif" : "Nonaktif"}</td>
                   <td className="px-4 py-3 text-right whitespace-nowrap">
@@ -242,6 +270,13 @@ export default function AksesPage() {
               Kata sandi baru
               <input value={sandiBaru} onChange={(e) => setSandiBaru(e.target.value)} type="password" autoComplete="new-password" placeholder="Kosongkan jika tidak diganti" className={`${input} mt-1`} />
             </label>
+            {draft.peran === "admin" && (
+              <label className="text-xs text-gray-500 md:col-span-2">
+                PIN hapus pesanan
+                <input value={pinHapus} onChange={(e) => setPinHapus(e.target.value)} type="password" autoComplete="new-password" placeholder="Kosongkan jika tidak diganti" className={`${input} mt-1`} />
+                <span className="mt-1 block text-gray-400">Khusus menghapus pesanan pembelian. Tidak sama dengan kata sandi masuk.</span>
+              </label>
+            )}
             <label className="text-xs text-gray-500">
               Peran
               <select
