@@ -55,6 +55,7 @@ export default function PesananPembelianPage() {
   const [segar, setSegar] = useState(0);
   const [dari, setDari] = useState("");
   const [sampai, setSampai] = useState("");
+  const [ditolak, setDitolak] = useState<Record<string, string>>({});
 
   useEffect(() => {
     let batal = false;
@@ -68,14 +69,45 @@ export default function PesananPembelianPage() {
     q.order("tanggal", { ascending: false })
       .order("id")
       .limit(dari || sampai ? 500 : 200)
-      .then(({ data, error: err }) => {
+      .then(async ({ data, error: err }) => {
         if (batal) return;
-        if (err) setError(pesanError(err.message));
-        else {
-          setRows((data ?? []) as unknown as Pb[]);
-          setError("");
+        if (err) {
+          setError(pesanError(err.message));
+          setMemuat(false);
+          return;
         }
-        setMemuat(false);
+        const daftar = (data ?? []) as unknown as Pb[];
+        setRows(daftar);
+        setError("");
+        const ids = daftar.map((row) => row.id);
+        const peta: Record<string, string> = {};
+        if (ids.length > 0) {
+          let minta = await db()
+            .from("permintaan_stok")
+            .select("pesanan_id,status,alasan_tolak,created_at")
+            .in("pesanan_id", ids)
+            .order("created_at", { ascending: false });
+          if (minta.error && /alasan_tolak/i.test(minta.error.message)) {
+            const ulang = await db()
+              .from("permintaan_stok")
+              .select("pesanan_id,status,created_at")
+              .in("pesanan_id", ids)
+              .order("created_at", { ascending: false });
+            minta = ulang as unknown as typeof minta;
+          }
+          if (!batal && !minta.error) {
+            const selesai = new Set<string>();
+            for (const item of (minta.data ?? []) as { pesanan_id: string; status: string; alasan_tolak?: string | null }[]) {
+              if (selesai.has(item.pesanan_id)) continue;
+              selesai.add(item.pesanan_id);
+              if (item.status === "ditolak") peta[item.pesanan_id] = (item.alasan_tolak ?? "").trim();
+            }
+          }
+        }
+        if (!batal) {
+          setDitolak(peta);
+          setMemuat(false);
+        }
       });
     return () => { batal = true; };
   }, [dari, sampai, segar]);
@@ -85,11 +117,13 @@ export default function PesananPembelianPage() {
     ? rows.filter((row) => row.nomor_pb.toLowerCase().includes(kata) || (row.supplier?.nama ?? "").toLowerCase().includes(kata))
     : rows;
 
-  function selesai(hasil: { nomor: string; pembelianId?: string; persetujuan?: "belum" | "diajukan" | "disetujui"; dihapus?: boolean }) {
+  function selesai(hasil: { nomor: string; pembelianId?: string; persetujuan?: "belum" | "diajukan" | "disetujui"; dihapus?: boolean; mintaStok?: boolean }) {
     setTambah(false);
     setUbahId(null);
     const pesan = hasil.dihapus
       ? `${hasil.nomor} dihapus.`
+      : hasil.mintaStok
+      ? `${hasil.nomor} menunggu persetujuan perubahan stok di menu Persediaan.`
       : hasil.pembelianId
       ? `${hasil.nomor} masuk ke pembelian.`
       : hasil.persetujuan === "diajukan"
@@ -175,8 +209,13 @@ export default function PesananPembelianPage() {
                   <td className="px-4 py-3 font-medium text-orange-700">{row.nomor_pb}</td>
                   <td className="px-4 py-3">{row.tanggal}</td>
                   <td className="px-4 py-3">{row.supplier?.nama ?? "—"}</td>
-                  <td className={`px-4 py-3 ${row.persetujuan === "diajukan" ? "font-medium text-amber-800" : row.persetujuan === "disetujui" ? "text-green-700" : "text-gray-500"}`}>
-                    {labelPersetujuan(row.persetujuan)}
+                  <td className={`px-4 py-3 ${row.id in ditolak ? "text-red-700" : row.persetujuan === "diajukan" ? "font-medium text-amber-800" : row.persetujuan === "disetujui" ? "text-green-700" : "text-gray-500"}`}>
+                    {row.id in ditolak ? (
+                      <div>
+                        <p className="font-medium">Stok ditolak</p>
+                        {ditolak[row.id] && <p className="mt-0.5 text-xs">{ditolak[row.id]}</p>}
+                      </div>
+                    ) : labelPersetujuan(row.persetujuan)}
                   </td>
                   <td className="px-4 py-3">{formatRp(Number(row.total))}</td>
                 </tr>
@@ -198,7 +237,7 @@ export default function PesananPembelianPage() {
       )}
       </div>
       {!memuat && !tambah && !ubahId && tampil.length > 0 && (
-        <RekapDaftar rows={tampil} dari={dari} sampai={sampai} cari={kata} />
+        <RekapDaftar rows={tampil} dari={dari} sampai={sampai} cari={kata} ditolak={ditolak} />
       )}
     </div>
   );
@@ -216,11 +255,13 @@ function RekapDaftar({
   dari,
   sampai,
   cari,
+  ditolak,
 }: {
   rows: Pb[];
   dari: string;
   sampai: string;
   cari: string;
+  ditolak: Record<string, string>;
 }) {
   const total = rows.reduce((sum, row) => sum + Number(row.total), 0);
   return (
@@ -248,7 +289,9 @@ function RekapDaftar({
               <td className="py-1 pr-3">{row.nomor_pb}</td>
               <td className="py-1 pr-3">{row.tanggal}</td>
               <td className="py-1 pr-3">{row.supplier?.nama ?? "—"}</td>
-              <td className="py-1 pr-3">{labelPersetujuan(row.persetujuan)}</td>
+              <td className="py-1 pr-3">
+                {row.id in ditolak ? `Stok ditolak${ditolak[row.id] ? ` — ${ditolak[row.id]}` : ""}` : labelPersetujuan(row.persetujuan)}
+              </td>
               <td className="py-1 text-right">{formatRp(Number(row.total))}</td>
             </tr>
           ))}

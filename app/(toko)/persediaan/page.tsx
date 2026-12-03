@@ -31,6 +31,35 @@ type ItemNota = {
   produk: { nama: string; kode_sku: string | null } | { nama: string; kode_sku: string | null }[] | null;
 };
 
+type MintaItem = { produk_id?: string; nama: string | null; satuan: string | null; stok_program: number; stok_fisik: number; selisih: number; nilai: number; keterangan?: string | null };
+type MintaFoto = { produk_id?: string | null; nama: string | null; isi: string };
+type PermintaanStok = {
+  id: string;
+  diajukan_oleh: string | null;
+  pesanan_pembelian: { nomor_pb: string } | { nomor_pb: string }[] | null;
+  permintaan_stok_item: MintaItem[] | MintaItem | null;
+  lampiran_pb: MintaFoto[] | MintaFoto | null;
+};
+
+function urlFoto(isi: string) {
+  const pecah = isi.split(",");
+  if (pecah.length < 2 || !isi.startsWith("data:")) return isi;
+  try {
+    const mime = isi.match(/^data:(.*?);/)?.[1] || "image/jpeg";
+    const biner = atob(pecah.slice(1).join(","));
+    const byte = new Uint8Array(biner.length);
+    for (let i = 0; i < biner.length; i += 1) byte[i] = biner.charCodeAt(i);
+    return URL.createObjectURL(new Blob([byte], { type: mime }));
+  } catch {
+    return isi;
+  }
+}
+
+function sebagaiDaftar<T>(nilai: T[] | T | null | undefined): T[] {
+  if (!nilai) return [];
+  return Array.isArray(nilai) ? nilai : [nilai];
+}
+
 type Nota = {
   id: string;
   nomor: string;
@@ -149,7 +178,14 @@ export default function PersediaanPage() {
   const [qtyPopup, setQtyPopup] = useState("");
   const [tanggalPopup, setTanggalPopup] = useState(todayIso());
   const [ketPopup, setKetPopup] = useState("");
+  const [permintaan, setPermintaan] = useState<PermintaanStok[]>([]);
+  const [popupStok, setPopupStok] = useState(false);
+  const [lihatFoto, setLihatFoto] = useState<string | null>(null);
+  const [alasanTolak, setAlasanTolak] = useState<Record<string, string>>({});
+  const [bukaTolak, setBukaTolak] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
+  const popupStokAwal = useRef(false);
+  const kepala = user?.peran === "admin";
 
   async function muat() {
     setMemuat(true);
@@ -178,6 +214,30 @@ export default function PersediaanPage() {
       return;
     }
     setNota((riwayat.data ?? []) as Nota[]);
+    let minta = await db()
+      .from("permintaan_stok")
+      .select("id,diajukan_oleh,pesanan_pembelian(nomor_pb),permintaan_stok_item(produk_id,nama,satuan,stok_program,stok_fisik,selisih,nilai,keterangan),lampiran_pb(produk_id,nama,isi)")
+      .eq("status", "menunggu")
+      .order("created_at");
+    if (minta.error && /keterangan/i.test(minta.error.message)) {
+      const ulang = await db()
+        .from("permintaan_stok")
+        .select("id,diajukan_oleh,pesanan_pembelian(nomor_pb),permintaan_stok_item(produk_id,nama,satuan,stok_program,stok_fisik,selisih,nilai),lampiran_pb(produk_id,nama,isi)")
+        .eq("status", "menunggu")
+        .order("created_at");
+      minta = ulang as unknown as typeof minta;
+    }
+    if (!minta.error) {
+      const daftar = ((minta.data ?? []) as PermintaanStok[]).map((item) => ({
+        ...item,
+        lampiran_pb: sebagaiDaftar(item.lampiran_pb).map((foto) => ({ ...foto, isi: urlFoto(foto.isi) })),
+      }));
+      setPermintaan(daftar);
+      if (daftar.length > 0 && !popupStokAwal.current) {
+        popupStokAwal.current = true;
+        setPopupStok(true);
+      }
+    }
   }
 
   useEffect(() => {
@@ -205,6 +265,49 @@ export default function PersediaanPage() {
   const nilaiStok = barang.reduce((s, item) => s + Number(item.stok) * Number(item.harga_beli), 0);
   const nilai = persediaanBuku + (nilaiStok - nilaiStokAwal) + susulan;
   const totalJual = barang.reduce((s, item) => s + nilaiJualBarang(item), 0);
+
+  async function setujuiStok(id: string, nomor: string) {
+    if (!kepala) return;
+    if (!window.confirm(`Setujui perubahan stok untuk ${nomor}? Stok gudang akan mengikuti hasil cek fisik.`)) return;
+    setMenyimpan(true);
+    setError("");
+    try {
+      await rpc("setujui_ubah_stok", { id, peran: "admin", disetujui_oleh: user?.nama ?? "" });
+      setInfo(`${nomor} disetujui. Stok sudah mengikuti cek fisik, dan pesanannya bisa diajukan.`);
+      await muat();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Gagal menyetujui perubahan stok");
+    } finally {
+      setMenyimpan(false);
+    }
+  }
+
+  async function tolakStok(id: string, nomor: string) {
+    if (!kepala) return;
+    const alasan = (alasanTolak[id] ?? "").trim();
+    if (!alasan) {
+      setError("Alasan penolakan wajib diisi");
+      return;
+    }
+    if (!window.confirm(`Tolak perubahan stok untuk ${nomor}?\nAlasan: ${alasan}\nStok gudang tidak berubah.`)) return;
+    setMenyimpan(true);
+    setError("");
+    try {
+      await rpc("tolak_ubah_stok", { id, peran: "admin", disetujui_oleh: user?.nama ?? "", alasan });
+      setAlasanTolak((semua) => ({ ...semua, [id]: "" }));
+      setBukaTolak(null);
+      setInfo(`${nomor} ditolak. Stok tidak berubah.`);
+      await muat();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Gagal menolak perubahan stok");
+    } finally {
+      setMenyimpan(false);
+    }
+  }
+
+  function tampilFoto(isi: string) {
+    setLihatFoto(isi);
+  }
 
   function bukaBarang(item: Barang, satuan?: string) {
     if (!bolehCatat) return;
@@ -406,8 +509,109 @@ export default function PersediaanPage() {
       <p className="mb-4 text-sm font-semibold text-gray-900">
         {lihatBeli ? `Nilai persediaan ${formatRp(nilai)}` : `Nilai jual ${formatRp(totalJual)}`}
       </p>
+      {permintaan.length > 0 && (
+        <button type="button" onClick={() => setPopupStok(true)} className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900">
+          Permintaan perubahan stok ({permintaan.length})
+        </button>
+      )}
       {error && <p className="mb-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
       {info && <p className="mb-4 text-sm text-green-700">{info}</p>}
+      {popupStok && permintaan.length > 0 && (
+        <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-black/40 p-4">
+          <div className="mt-10 w-full max-w-2xl rounded-xl bg-white p-5 shadow-xl">
+            <div className="mb-3 flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-semibold text-gray-900">Permintaan perubahan stok</h2>
+                <p className="mt-1 text-sm text-gray-500">Dari cek fisik pesanan pembelian. Kepala toko menyetujui, lalu stok gudang mengikuti hasil cek. Penolakan wajib disertai alasan, dan alasannya tampil di Pesanan Pembelian.</p>
+              </div>
+              <button type="button" onClick={() => setPopupStok(false)} className="text-sm text-gray-500">Tutup</button>
+            </div>
+            <div className="space-y-4">
+              {permintaan.map((item) => {
+                const pb = sebagaiDaftar(item.pesanan_pembelian)[0]?.nomor_pb ?? "Pesanan";
+                const barisMinta = sebagaiDaftar(item.permintaan_stok_item);
+                const fotoMinta = sebagaiDaftar(item.lampiran_pb);
+                return (
+                  <div key={item.id} className="rounded-lg border border-gray-200 p-3">
+                    <p className="font-medium text-gray-900">{pb}{item.diajukan_oleh ? ` · ${item.diajukan_oleh}` : ""}</p>
+                    <div className="mt-2 space-y-2 text-sm text-gray-700">
+                      {barisMinta.map((baris, urut) => {
+                        const fotoBaris = fotoMinta.filter((foto) => !baris.produk_id || foto.produk_id === baris.produk_id);
+                        return (
+                          <div key={`${item.id}-${urut}`}>
+                            <p>
+                              {baris.nama} · program {formatJumlah(Number(baris.stok_program))} · fisik {formatJumlah(Number(baris.stok_fisik))} {baris.satuan ?? ""}
+                              {" · "}selisih {formatJumlah(Number(baris.selisih))}
+                              {lihatBeli ? ` · nilai ${formatRp(Number(baris.nilai))}` : ""}
+                            </p>
+                            {baris.keterangan && <p className="text-gray-600">Keterangan: {baris.keterangan}</p>}
+                            {fotoBaris.length > 0 && (
+                              <div className="mt-1 flex flex-wrap gap-2">
+                                {fotoBaris.map((foto, fotoUrut) => (
+                                  <button key={`${item.id}-foto-${urut}-${fotoUrut}`} type="button" onClick={() => tampilFoto(foto.isi)} className="overflow-hidden rounded-lg border border-gray-200" title="Lihat foto">
+                                    <img src={foto.isi} alt={foto.nama || "Bukti stok"} className="h-28 w-28 object-cover" />
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                    {kepala && (
+                      <div className="mt-3 space-y-2">
+                        {bukaTolak === item.id && (
+                          <label className="block text-sm text-gray-700">
+                            Alasan penolakan
+                            <textarea
+                              autoFocus
+                              value={alasanTolak[item.id] ?? ""}
+                              onChange={(e) => setAlasanTolak((semua) => ({ ...semua, [item.id]: e.target.value }))}
+                              placeholder="Wajib diisi"
+                              rows={2}
+                              className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                            />
+                          </label>
+                        )}
+                        <div className="flex gap-2">
+                          <button type="button" onClick={() => { void setujuiStok(item.id, pb); }} disabled={menyimpan || user?.latihan || bukaTolak === item.id} className="rounded-lg bg-orange-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">
+                            Setujui
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (bukaTolak !== item.id) {
+                                setError("");
+                                setBukaTolak(item.id);
+                                return;
+                              }
+                              void tolakStok(item.id, pb);
+                            }}
+                            disabled={menyimpan || user?.latihan || (bukaTolak === item.id && !(alasanTolak[item.id] ?? "").trim())}
+                            className="rounded-lg border border-red-300 px-3 py-2 text-sm font-medium text-red-700 disabled:opacity-50"
+                          >
+                            Tolak
+                          </button>
+                          {bukaTolak === item.id && (
+                            <button type="button" onClick={() => setBukaTolak(null)} disabled={menyimpan} className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 disabled:opacity-50">
+                              Batal
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+      {lihatFoto && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4" onClick={() => setLihatFoto(null)}>
+          <img src={lihatFoto} alt="Bukti stok" className="max-h-[90vh] max-w-full rounded-lg bg-white object-contain" />
+        </div>
+      )}
 
       {bolehCatat && jenis && (
         <form

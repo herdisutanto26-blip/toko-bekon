@@ -52,6 +52,9 @@ export function pesanError(message: string) {
   if (/buka_kas_kasir|simpan_kas_harian|catat_biaya_kas|catat_beli_kas|catat_mutasi_kas|catat_jurnal_kas|hapus_mutasi_kas|hapus_biaya_kas|kas_harian|kas_keluar/i.test(message) && /does not exist|schema cache|42883|42P01|PGRST202|PGRST204|PGRST205/i.test(message)) {
     return "Kas kasir belum dipasang. Jalankan file supabase/kas-kasir.sql di SQL Editor proyek bekon-pro.";
   }
+  if (/minta_ubah_stok|setujui_ubah_stok|tolak_ubah_stok|permintaan_stok|lampiran_pb/i.test(message) && /does not exist|schema cache|42703|42883|42P01|PGRST202|PGRST204|PGRST205/i.test(message)) {
+    return "Perubahan stok dan foto bukti belum dipasang. Jalankan file supabase/pb-stok-foto.sql di SQL Editor proyek bekon-pro.";
+  }
   if (/pin_hapus_hash/i.test(message) && /does not exist|schema cache|42703|PGRST204|PGRST205/i.test(message)) {
     return "PIN hapus belum dipasang. Jalankan file supabase/pb-admin-ubah.sql di SQL Editor proyek bekon-pro.";
   }
