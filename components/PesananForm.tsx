@@ -40,9 +40,7 @@ function teksAngka(nilai: number) {
   return new Intl.NumberFormat("id-ID", { maximumFractionDigits: 2 }).format(nilai);
 }
 
-function teksStok(nilai: number, satuan: string) {
-  return `${teksAngka(nilai)}${satuan ? ` ${satuan}` : ""}`;
-}
+const kolomBeli = "sm:grid-cols-[minmax(0,1fr)_4.75rem_7.25rem_4.75rem_4.75rem_1.75rem]";
 type Pihak = { id: string; nama: string; telepon?: string | null; alamat?: string | null };
 
 function daftarPilihan(item: ProdukRingkas): Pilihan[] {
@@ -70,8 +68,7 @@ function daftarPilihan(item: ProdukRingkas): Pilihan[] {
 }
 
 function labelPilihan(pilihan: Pilihan) {
-  const nama = `${pilihan.nama}${pilihan.kode_sku ? ` (${pilihan.kode_sku})` : ""}`;
-  return pilihan.satuan ? `${nama} — ${pilihan.satuan}` : nama;
+  return pilihan.satuan ? `${pilihan.nama} — ${pilihan.satuan}` : pilihan.nama;
 }
 
 function CariBarang({
@@ -80,12 +77,14 @@ function CariBarang({
   satuan,
   onPilih,
   kunci = false,
+  className = "col-span-6",
 }: {
   produk: ProdukRingkas[];
   produkId: string;
   satuan: string;
   onPilih: (pilihan: Pilihan | null) => void;
   kunci?: boolean;
+  className?: string;
 }) {
   const terpilih = useMemo(() => {
     for (const item of produk) {
@@ -169,7 +168,7 @@ function CariBarang({
   ) : null;
 
   return (
-    <div className="col-span-6">
+    <div className={className}>
       <input
         ref={inputRef}
         value={buka || !terpilih ? teks : labelPilihan(terpilih)}
@@ -628,48 +627,69 @@ export default function PesananForm({
         </label>
       </div>
       <div className="space-y-2 mb-4">
+        {beli && (
+          <div className={`hidden gap-2 text-xs font-medium text-gray-500 sm:grid ${kolomBeli}`}>
+            <span>Barang</span>
+            <span>Qty</span>
+            <span>Harga</span>
+            <span>Stok program</span>
+            <span>Stok fisik</span>
+            <span />
+          </div>
+        )}
         {baris.map((b) => {
           const stokProgram = b.produk_id ? nilaiStokProgram(b) : null;
-          return (
-            <div key={b.key} className="space-y-1">
-              <div className="grid grid-cols-12 gap-2">
-                <CariBarang
-                  produk={produk}
-                  produkId={b.produk_id}
-                  satuan={b.satuan}
-                  kunci={terkunci}
-                  onPilih={(pilihan) => setBaris((rows) => rows.map((r) => r.key === b.key ? {
-                    ...r,
-                    produk_id: pilihan?.id ?? "",
-                    satuan: pilihan?.satuan ?? "",
-                    konversi: pilihan ? String(pilihan.konversi) : "1",
-                    harga: pilihan ? String(Math.round(beli ? pilihan.hargaBeli : pilihan.hargaJual)) : r.harga,
-                    stokFisik: pilihan && pilihan.id === r.produk_id && pilihan.satuan === r.satuan ? r.stokFisik : "",
-                  } : r))}
-                />
+          const pilihBarang = (pilihan: Pilihan | null) => setBaris((rows) => rows.map((r) => r.key === b.key ? {
+            ...r,
+            produk_id: pilihan?.id ?? "",
+            satuan: pilihan?.satuan ?? "",
+            konversi: pilihan ? String(pilihan.konversi) : "1",
+            harga: pilihan ? String(Math.round(beli ? pilihan.hargaBeli : pilihan.hargaJual)) : r.harga,
+            stokFisik: pilihan && pilihan.id === r.produk_id && pilihan.satuan === r.satuan ? r.stokFisik : "",
+          } : r));
+          if (!beli) {
+            return (
+              <div key={b.key} className="grid grid-cols-12 gap-2">
+                <CariBarang produk={produk} produkId={b.produk_id} satuan={b.satuan} kunci={terkunci} onPilih={pilihBarang} />
                 <input value={b.qty} onChange={(e) => setBaris((rows) => rows.map((r) => r.key === b.key ? { ...r, qty: e.target.value } : r))} disabled={terkunci} className="col-span-2 border border-gray-300 rounded-lg px-3 py-2 text-sm disabled:bg-gray-50" placeholder="Qty" />
                 <InputUang value={b.harga} onChange={(harga) => setBaris((rows) => rows.map((r) => r.key === b.key ? { ...r, harga } : r))} disabled={terkunci} className="col-span-3 border border-gray-300 rounded-lg px-3 py-2 text-sm disabled:bg-gray-50" />
                 {!terkunci && <button type="button" onClick={() => setBaris((rows) => rows.filter((r) => r.key !== b.key))} className="col-span-1 text-gray-400" aria-label="Hapus">×</button>}
               </div>
-              {beli && b.produk_id && (
-                <div className="grid grid-cols-12 gap-2">
-                  <div className="col-span-6" />
-                  <label className="col-span-3 text-xs text-gray-500">
-                    Stok program
-                    <input readOnly value={stokProgram == null ? "" : teksStok(stokProgram, b.satuan)} className="mt-1 w-full rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-800" />
-                  </label>
-                  <label className="col-span-2 text-xs text-gray-500">
-                    Stok fisik{b.satuan ? ` (${b.satuan})` : ""}
-                    <input
-                      value={b.stokFisik}
-                      onChange={(e) => setBaris((rows) => rows.map((r) => r.key === b.key ? { ...r, stokFisik: e.target.value } : r))}
-                      disabled={terkunci}
-                      inputMode="decimal"
-                      placeholder="Cek fisik"
-                      className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm disabled:bg-gray-50"
-                    />
-                  </label>
-                </div>
+            );
+          }
+          return (
+            <div key={b.key} className={`grid grid-cols-2 items-end gap-2 ${kolomBeli} sm:items-center`}>
+              <div className="col-span-2 flex min-w-0 items-center gap-1 sm:col-span-1">
+                <CariBarang produk={produk} produkId={b.produk_id} satuan={b.satuan} kunci={terkunci} onPilih={pilihBarang} className="min-w-0 flex-1" />
+                {!terkunci && (
+                  <button type="button" onClick={() => setBaris((rows) => rows.filter((r) => r.key !== b.key))} className="inline-flex h-10 w-10 shrink-0 items-center justify-center text-xl text-gray-400 sm:hidden" aria-label="Hapus">×</button>
+                )}
+              </div>
+              <label className="block text-xs text-gray-600">
+                <span className="mb-1 block sm:hidden">Qty</span>
+                <input value={b.qty} onChange={(e) => setBaris((rows) => rows.map((r) => r.key === b.key ? { ...r, qty: e.target.value } : r))} disabled={terkunci} className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm disabled:bg-gray-50" placeholder="Qty" />
+              </label>
+              <label className="block text-xs text-gray-600">
+                <span className="mb-1 block sm:hidden">Harga</span>
+                <InputUang value={b.harga} onChange={(harga) => setBaris((rows) => rows.map((r) => r.key === b.key ? { ...r, harga } : r))} disabled={terkunci} className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm disabled:bg-gray-50" />
+              </label>
+              <label className="block text-xs text-gray-600">
+                <span className="mb-1 block sm:hidden">Stok program</span>
+                <input readOnly value={stokProgram == null ? "" : teksAngka(stokProgram)} title={b.satuan ? `Satuan ${b.satuan}` : undefined} className="w-full rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-right text-sm text-gray-800" />
+              </label>
+              <label className="block text-xs text-gray-600">
+                <span className="mb-1 block sm:hidden">Stok fisik</span>
+                <input
+                  value={b.stokFisik}
+                  onChange={(e) => setBaris((rows) => rows.map((r) => r.key === b.key ? { ...r, stokFisik: e.target.value } : r))}
+                  disabled={terkunci || !b.produk_id}
+                  inputMode="decimal"
+                  title={b.satuan ? `Satuan ${b.satuan}` : undefined}
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-right text-sm disabled:bg-gray-50"
+                />
+              </label>
+              {!terkunci && (
+                <button type="button" onClick={() => setBaris((rows) => rows.filter((r) => r.key !== b.key))} className="hidden text-gray-400 sm:inline" aria-label="Hapus">×</button>
               )}
             </div>
           );
@@ -796,8 +816,8 @@ function LembarPesanan({
         harga: formatRp(Number(b.harga || 0)),
         jumlah: formatRp(jumlah),
         ...(beli ? {
-          stokProgram: stok == null ? "—" : teksStok(stok, b.satuan),
-          stokFisik: fisik == null || Number.isNaN(fisik) ? "—" : teksStok(fisik, b.satuan),
+          stokProgram: stok == null ? "—" : teksAngka(stok),
+          stokFisik: fisik == null || Number.isNaN(fisik) ? "—" : teksAngka(fisik),
         } : {}),
       };
     }),
