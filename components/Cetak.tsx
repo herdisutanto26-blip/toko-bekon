@@ -7,7 +7,7 @@ import { db } from "@/lib/api";
 import { formatRp } from "@/lib/format";
 
 const petunjuk = "Membuka dialog cetak. Pilih Simpan sebagai PDF untuk menyimpan file.";
-const gayaLembar = `@media print { @page { size: A4; margin: 14mm; } body > .flex.h-dvh { display: none !important; } .lembar-cetak { display: block !important; width: 100% !important; max-width: 100% !important; } .lembar-cetak table { width: 100% !important; table-layout: fixed !important; } }`;
+const gayaLembar = `@media print { @page { size: A4; margin: 14mm; } body > .flex.h-dvh { display: none !important; } .lembar-cetak { display: block !important; width: 100% !important; max-width: 100% !important; } .lembar-cetak table { width: 100% !important; table-layout: fixed !important; } body[data-cetak="harga"] .lembar-tanpa-harga, body[data-cetak="tanpa-harga"] .lembar-harga { display: none !important; } }`;
 
 type Profil = { alamat: string | null; telepon: string | null };
 
@@ -90,7 +90,15 @@ function tanggalTampil(iso: string) {
   return `${hari}/${bulan}/${tahun}`;
 }
 
-export type BarisLembar = { key: string; nama: string; qty: string; harga: string; jumlah: string };
+export type BarisLembar = {
+  key: string;
+  nama: string;
+  qty: string;
+  harga: string;
+  jumlah: string;
+  stokProgram?: string;
+  stokFisik?: string;
+};
 
 export function LembarCetak({
   judul,
@@ -127,6 +135,7 @@ export function LembarCetak({
   pengirim?: string | null;
   penerima?: string;
 }) {
+  const adaStok = !tanpaHarga && baris.some((b) => b.stokProgram || b.stokFisik);
   const [profil, setProfil] = useState<Profil | null>(null);
   useEffect(() => {
     db().from("profil").select("alamat,telepon").eq("id", 1).maybeSingle().then(({ data }) => {
@@ -151,10 +160,12 @@ export function LembarCetak({
       <table className="mb-4 mt-4 w-full table-fixed border-collapse text-sm">
         <thead>
           <tr className="border-y border-gray-400 text-left">
-            <th className={`${tanpaHarga ? "w-[70%]" : "w-[46%]"} py-1.5 pr-2 font-medium`}>Barang</th>
-            <th className={`${tanpaHarga ? "w-[30%]" : "w-[14%]"} py-1.5 pr-2 text-right font-medium`}>Qty</th>
-            {!tanpaHarga && <th className="w-[20%] py-1.5 pr-2 text-right font-medium">Harga</th>}
-            {!tanpaHarga && <th className="w-[20%] py-1.5 text-right font-medium">Jumlah</th>}
+            <th className={`${tanpaHarga ? "w-[70%]" : adaStok ? "w-[30%]" : "w-[46%]"} py-1.5 pr-2 font-medium`}>Barang</th>
+            <th className={`${tanpaHarga ? "w-[30%]" : "w-[12%]"} py-1.5 pr-2 text-right font-medium`}>Qty</th>
+            {adaStok && <th className="w-[14%] py-1.5 pr-2 text-right font-medium">Stok program</th>}
+            {adaStok && <th className="w-[14%] py-1.5 pr-2 text-right font-medium">Stok fisik</th>}
+            {!tanpaHarga && <th className="w-[15%] py-1.5 pr-2 text-right font-medium">Harga</th>}
+            {!tanpaHarga && <th className="w-[15%] py-1.5 text-right font-medium">Jumlah</th>}
           </tr>
         </thead>
         <tbody>
@@ -162,6 +173,8 @@ export function LembarCetak({
             <tr key={b.key} className="border-b border-gray-200">
               <td className="py-1.5 pr-2 break-words">{b.nama}</td>
               <td className="py-1.5 pr-2 text-right">{b.qty}</td>
+              {adaStok && <td className="py-1.5 pr-2 text-right">{b.stokProgram}</td>}
+              {adaStok && <td className="py-1.5 pr-2 text-right">{b.stokFisik}</td>}
               {!tanpaHarga && <td className="py-1.5 pr-2 text-right">{b.harga}</td>}
               {!tanpaHarga && <td className="py-1.5 text-right">{b.jumlah}</td>}
             </tr>
@@ -173,7 +186,7 @@ export function LembarCetak({
       ))}
       {!tanpaHarga && <p className="text-right text-base font-bold">Total {formatRp(total)}</p>}
       {catatan?.trim() && <p className="mt-4 text-sm">Catatan: {catatan.trim()}</p>}
-      {tanpaHarga && (
+      {tanpaHarga && (pengirim != null || penerima) && (
         <div className={`mt-12 grid text-sm ${pengirim == null ? "grid-cols-1" : "grid-cols-2"}`}>
           {pengirim != null && (
             <div>

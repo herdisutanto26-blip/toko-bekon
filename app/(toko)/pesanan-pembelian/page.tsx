@@ -12,8 +12,15 @@ type Pb = {
   nomor_pb: string;
   tanggal: string;
   total: number;
+  persetujuan: "belum" | "diajukan" | "disetujui";
   supplier: { nama: string } | null;
 };
+
+function labelPersetujuan(nilai: Pb["persetujuan"]) {
+  if (nilai === "diajukan") return "Menunggu acc";
+  if (nilai === "disetujui") return "Disetujui";
+  return "Belum diajukan";
+}
 
 function Dialog({
   judul,
@@ -54,7 +61,7 @@ export default function PesananPembelianPage() {
     setMemuat(true);
     let q = db()
       .from("pesanan_pembelian")
-      .select("id,nomor_pb,tanggal,total,supplier(nama)")
+      .select("id,nomor_pb,tanggal,total,persetujuan,supplier(nama)")
       .eq("status", "menunggu");
     if (dari) q = q.gte("tanggal", dari);
     if (sampai) q = q.lte("tanggal", sampai);
@@ -78,10 +85,19 @@ export default function PesananPembelianPage() {
     ? rows.filter((row) => row.nomor_pb.toLowerCase().includes(kata) || (row.supplier?.nama ?? "").toLowerCase().includes(kata))
     : rows;
 
-  function selesai(hasil: { nomor: string; pembelianId?: string }) {
+  function selesai(hasil: { nomor: string; pembelianId?: string; persetujuan?: "belum" | "diajukan" | "disetujui" }) {
     setTambah(false);
     setUbahId(null);
-    setSukses(hasil.pembelianId ? `${hasil.nomor} masuk ke pembelian.` : `Tersimpan: ${hasil.nomor}`);
+    const pesan = hasil.pembelianId
+      ? `${hasil.nomor} masuk ke pembelian.`
+      : hasil.persetujuan === "diajukan"
+        ? `${hasil.nomor} diajukan ke kepala toko.`
+        : hasil.persetujuan === "disetujui"
+          ? `${hasil.nomor} disetujui. Cetak sudah bisa dipakai.`
+          : hasil.persetujuan === "belum"
+            ? `${hasil.nomor} dikembalikan. Stok fisik bisa diperbaiki.`
+            : `Tersimpan: ${hasil.nomor}`;
+    setSukses(pesan);
     setSegar((n) => n + 1);
   }
 
@@ -100,7 +116,7 @@ export default function PesananPembelianPage() {
         </button>
       </div>
       <p className="mb-4 max-w-2xl text-sm text-gray-500">
-        Pesanan ke supplier. Stok belum bertambah. Setelah barang sampai, buka pesanan lalu masukkan ke pembelian.
+        Pesanan ke supplier. Isi stok fisik, ajukan ke kepala toko, lalu cetak setelah disetujui. Stok bertambah setelah masuk pembelian.
       </p>
       {error && <p className="mb-3 text-sm text-red-600">{error}</p>}
       {sukses && (
@@ -139,7 +155,7 @@ export default function PesananPembelianPage() {
           <table className="w-full text-sm">
             <thead className="border-b border-gray-200 bg-gray-50">
               <tr>
-                {["Nomor PB", "Tanggal", "Supplier", "Total"].map((h) => (
+                {["Nomor PB", "Tanggal", "Supplier", "Persetujuan", "Total"].map((h) => (
                   <th key={h} className="px-4 py-3 text-left font-medium text-gray-600">{h}</th>
                 ))}
               </tr>
@@ -157,6 +173,9 @@ export default function PesananPembelianPage() {
                   <td className="px-4 py-3 font-medium text-orange-700">{row.nomor_pb}</td>
                   <td className="px-4 py-3">{row.tanggal}</td>
                   <td className="px-4 py-3">{row.supplier?.nama ?? "—"}</td>
+                  <td className={`px-4 py-3 ${row.persetujuan === "diajukan" ? "font-medium text-amber-800" : row.persetujuan === "disetujui" ? "text-green-700" : "text-gray-500"}`}>
+                    {labelPersetujuan(row.persetujuan)}
+                  </td>
                   <td className="px-4 py-3">{formatRp(Number(row.total))}</td>
                 </tr>
               ))}
@@ -217,6 +236,7 @@ function RekapDaftar({
             <th className="py-1 pr-3 font-medium">Nomor</th>
             <th className="py-1 pr-3 font-medium">Tanggal</th>
             <th className="py-1 pr-3 font-medium">Supplier</th>
+            <th className="py-1 pr-3 font-medium">Persetujuan</th>
             <th className="py-1 text-right font-medium">Total</th>
           </tr>
         </thead>
@@ -226,6 +246,7 @@ function RekapDaftar({
               <td className="py-1 pr-3">{row.nomor_pb}</td>
               <td className="py-1 pr-3">{row.tanggal}</td>
               <td className="py-1 pr-3">{row.supplier?.nama ?? "—"}</td>
+              <td className="py-1 pr-3">{labelPersetujuan(row.persetujuan)}</td>
               <td className="py-1 text-right">{formatRp(Number(row.total))}</td>
             </tr>
           ))}

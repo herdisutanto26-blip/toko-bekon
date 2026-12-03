@@ -126,7 +126,9 @@ textarea::placeholder {
     display: block !important;
   }
   body[data-cetak="nota"] .lembar-surat,
-  body[data-cetak="surat"] .lembar-nota {
+  body[data-cetak="surat"] .lembar-nota,
+  body[data-cetak="harga"] .lembar-tanpa-harga,
+  body[data-cetak="tanpa-harga"] .lembar-harga {
     display: none !important;
   }
   .rekap-cetak tr {
@@ -138,3 +140,4 @@ textarea::placeholder {
     page-break-after: avoid;
   }
 }
+
