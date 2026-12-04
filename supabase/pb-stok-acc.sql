@@ -138,6 +138,9 @@ begin
   if v_po.status <> 'menunggu' or v_po.persetujuan <> 'belum' then
     raise exception 'Pesanan ini tidak bisa diajukan';
   end if;
+  if v_po.cara_bayar is null then
+    raise exception 'Pilih metode bayar sebelum mengajukan';
+  end if;
   if exists (
     select 1 from toko.pesanan_pembelian_item
     where pesanan_id = v_id and stok_fisik is null
@@ -190,10 +193,12 @@ begin
     raise exception 'Hanya kepala toko yang bisa mengembalikan';
   end if;
   update toko.pesanan_pembelian
-  set persetujuan = 'belum', updated_at = now()
-  where id = v_id and status = 'menunggu' and persetujuan = 'diajukan';
+  set persetujuan = 'belum',
+      disetujui_oleh = null,
+      updated_at = now()
+  where id = v_id and status = 'menunggu' and persetujuan in ('diajukan', 'disetujui');
   if not found then
-    raise exception 'Pengajuan ini tidak bisa dikembalikan';
+    raise exception 'Pesanan ini tidak bisa dikembalikan';
   end if;
   return v_id;
 end;

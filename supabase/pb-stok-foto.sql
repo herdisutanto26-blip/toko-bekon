@@ -292,6 +292,9 @@ begin
   if v_po.status <> 'menunggu' or v_po.persetujuan <> 'belum' then
     raise exception 'Pesanan ini tidak bisa diajukan';
   end if;
+  if v_po.cara_bayar is null then
+    raise exception 'Pilih metode bayar sebelum mengajukan';
+  end if;
   if exists (
     select 1 from toko.permintaan_stok where pesanan_id = v_id and status = 'menunggu'
   ) then

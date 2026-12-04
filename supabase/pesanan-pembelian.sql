@@ -33,29 +33,35 @@ language plpgsql
 as $$
 declare
   n int;
+  hari text := to_char(current_date, 'YYMMDD');
 begin
   if prefix = 'JL' then
     select coalesce(max(substring(nomor_nota from '([0-9]+)$')::int), 0) + 1 into n
       from toko.penjualan
-      where nomor_nota like 'JL-' || to_char(current_date, 'YYMMDD') || '-%'
-         or nomor_nota like 'KSR-' || to_char(current_date, 'YYMMDD') || '-%';
+      where nomor_nota like 'JL-' || hari || '-%'
+         or nomor_nota like 'KSR-' || hari || '-%';
   elsif prefix = 'BL' then
-    select count(*) + 1 into n from toko.pembelian
-      where nomor_po like prefix || '-' || to_char(current_date, 'YYMMDD') || '-%';
+    select coalesce(max(substring(nomor_po from '([0-9]+)$')::int), 0) + 1 into n
+      from toko.pembelian
+      where nomor_po like 'BL-' || hari || '-%';
   elsif prefix = 'RJ' then
-    select count(*) + 1 into n from toko.retur_penjualan
-      where nomor_retur like prefix || '-' || to_char(current_date, 'YYMMDD') || '-%';
+    select coalesce(max(substring(nomor_retur from '([0-9]+)$')::int), 0) + 1 into n
+      from toko.retur_penjualan
+      where nomor_retur like 'RJ-' || hari || '-%';
   elsif prefix = 'SO' then
-    select count(*) + 1 into n from toko.pesanan_penjualan
-      where nomor_so like prefix || '-' || to_char(current_date, 'YYMMDD') || '-%';
+    select coalesce(max(substring(nomor_so from '([0-9]+)$')::int), 0) + 1 into n
+      from toko.pesanan_penjualan
+      where nomor_so like 'SO-' || hari || '-%';
   elsif prefix = 'PB' then
-    select count(*) + 1 into n from toko.pesanan_pembelian
-      where nomor_pb like prefix || '-' || to_char(current_date, 'YYMMDD') || '-%';
+    select coalesce(max(substring(nomor_pb from '([0-9]+)$')::int), 0) + 1 into n
+      from toko.pesanan_pembelian
+      where nomor_pb like 'PB-' || hari || '-%';
   else
-    select count(*) + 1 into n from toko.retur_pembelian
-      where nomor_retur like prefix || '-' || to_char(current_date, 'YYMMDD') || '-%';
+    select coalesce(max(substring(nomor_retur from '([0-9]+)$')::int), 0) + 1 into n
+      from toko.retur_pembelian
+      where nomor_retur like prefix || '-' || hari || '-%';
   end if;
-  return prefix || '-' || to_char(current_date, 'YYMMDD') || '-' || lpad(n::text, 3, '0');
+  return prefix || '-' || hari || '-' || lpad(n::text, 3, '0');
 end;
 $$;
 

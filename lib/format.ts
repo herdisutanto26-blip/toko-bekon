@@ -64,6 +64,12 @@ export function pesanError(message: string) {
   if (/persetujuan|stok_fisik|stok_program|ajukan_pesanan_pembelian|setujui_pesanan_pembelian|kembalikan_pesanan_pembelian/i.test(message) && /does not exist|schema cache|42703|42883|42P01|PGRST202|PGRST204|PGRST205/i.test(message)) {
     return "Persetujuan stok belum dipasang. Jalankan file supabase/pb-stok-acc.sql di SQL Editor proyek bekon-pro.";
   }
+  if (/cara_bayar|bayar_status|ajukan_bayar_pb|setujui_bayar_pb/i.test(message) && /does not exist|schema cache|42703|42883|42P01|PGRST202|PGRST204|PGRST205/i.test(message)) {
+    return "Metode bayar pesanan belum dipasang. Jalankan file supabase/pb-cara-bayar.sql di SQL Editor proyek bekon-pro.";
+  }
+  if (/pesanan_pembelian_nomor_pb_key/i.test(message)) {
+    return "Nomor pesanan hari ini sudah terpakai. Tutup form, buka pesanan baru, lalu simpan lagi.";
+  }
   if (/simpan_pesanan_pembelian|jadi_pembelian_dari_po|batal_pesanan_pembelian|pesanan_pembelian/i.test(message) && /does not exist|schema cache|42883|42P01|PGRST202|PGRST204|PGRST205/i.test(message)) {
     return "Tabel pesanan pembelian belum ada. Jalankan file supabase/pesanan-pembelian.sql di SQL Editor proyek bekon-pro.";
   }
