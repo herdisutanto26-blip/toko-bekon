@@ -164,10 +164,7 @@ begin
     if v_nomor_lama is not null then
       v_nomor_jurnal := v_nomor_lama;
     else
-      select coalesce(max(substring(nomor from '([0-9]+)$')::int), 0) + 1 into v_n
-      from toko.jurnal
-      where nomor like 'JU-' || to_char(coalesce((payload->>'tanggal')::date, current_date), 'YYMMDD') || '-%';
-      v_nomor_jurnal := 'JU-' || to_char(coalesce((payload->>'tanggal')::date, current_date), 'YYMMDD') || '-' || lpad(v_n::text, 3, '0');
+      v_nomor_jurnal := toko.nomor_jurnal(coalesce((payload->>'tanggal')::date, current_date));
     end if;
 
     insert into toko.jurnal (id, nomor, tanggal, jenis, keterangan, dicatat_oleh)

@@ -35,6 +35,7 @@ declare
   n int;
   hari text := to_char(current_date, 'YYMMDD');
 begin
+  perform pg_advisory_xact_lock(hashtext(prefix || '-' || hari));
   if prefix = 'JL' then
     select coalesce(max(substring(nomor_nota from '([0-9]+)$')::int), 0) + 1 into n
       from toko.penjualan

@@ -56,7 +56,8 @@ begin
   end if;
 
   v_awalan := case when v_jenis = 'masuk' then 'IM' else 'IK' end;
-  select count(*) + 1 into v_n
+  perform pg_advisory_xact_lock(hashtext(v_awalan || '-' || to_char(v_tanggal, 'YYMMDD')));
+  select coalesce(max(substring(nomor from '([0-9]+)$')::int), 0) + 1 into v_n
   from toko.penyesuaian_stok
   where nomor like v_awalan || '-' || to_char(v_tanggal, 'YYMMDD') || '-%';
   v_nomor := v_awalan || '-' || to_char(v_tanggal, 'YYMMDD') || '-' || lpad(v_n::text, 3, '0');

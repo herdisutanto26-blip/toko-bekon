@@ -106,10 +106,14 @@ language plpgsql
 as $$
 declare
   n int;
+  kunci text;
 begin
-  select count(*) + 1 into n from toko.jurnal
-  where nomor like 'JU-' || to_char(p_tanggal, 'YYMMDD') || '-%';
-  return 'JU-' || to_char(p_tanggal, 'YYMMDD') || '-' || lpad(n::text, 3, '0');
+  kunci := 'JU-' || to_char(p_tanggal, 'YYMMDD');
+  perform pg_advisory_xact_lock(hashtext(kunci));
+  select coalesce(max(substring(nomor from '([0-9]+)$')::int), 0) + 1 into n
+  from toko.jurnal
+  where nomor like kunci || '-%';
+  return kunci || '-' || lpad(n::text, 3, '0');
 end;
 $$;
 

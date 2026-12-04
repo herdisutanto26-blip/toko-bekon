@@ -181,11 +181,13 @@ begin
   end if;
 
   if v_jenis = 'hutang' then
+    perform pg_advisory_xact_lock(hashtext('BH-' || to_char(v_tanggal, 'YYMMDD')));
     select coalesce(max(substring(nomor from '([0-9]+)$')::int), 0) + 1 into v_n
     from toko.jurnal
     where nomor like 'BH-' || to_char(v_tanggal, 'YYMMDD') || '-%';
     v_nomor := 'BH-' || to_char(v_tanggal, 'YYMMDD') || '-' || lpad(v_n::text, 3, '0');
   else
+    perform pg_advisory_xact_lock(hashtext('BP-' || to_char(v_tanggal, 'YYMMDD')));
     select coalesce(max(substring(nomor from '([0-9]+)$')::int), 0) + 1 into v_n
     from toko.jurnal
     where nomor like 'BP-' || to_char(v_tanggal, 'YYMMDD') || '-%';

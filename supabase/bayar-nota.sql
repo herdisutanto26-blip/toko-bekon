@@ -28,7 +28,6 @@ declare
   v_nama_pihak text;
   v_jurnal uuid;
   v_nomor_jurnal text;
-  v_n int;
 begin
   if payload->'items' is null or jsonb_array_length(payload->'items') = 0 then
     raise exception 'Nota belum punya barang';
@@ -135,9 +134,7 @@ begin
     where id = nullif(payload->>'pelanggan_id', '')::uuid;
 
     v_jurnal := gen_random_uuid();
-    select count(*) + 1 into v_n from toko.jurnal
-    where nomor like 'JU-' || to_char(coalesce((payload->>'tanggal')::date, current_date), 'YYMMDD') || '-%';
-    v_nomor_jurnal := 'JU-' || to_char(coalesce((payload->>'tanggal')::date, current_date), 'YYMMDD') || '-' || lpad(v_n::text, 3, '0');
+    v_nomor_jurnal := toko.nomor_jurnal(coalesce((payload->>'tanggal')::date, current_date));
 
     insert into toko.jurnal (id, nomor, tanggal, jenis, keterangan, dicatat_oleh)
     values (
