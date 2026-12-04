@@ -36,7 +36,36 @@ create table if not exists toko.lampiran_pb (
 
 alter table toko.lampiran_pb add column if not exists produk_id uuid references toko.produk (id);
 alter table toko.permintaan_stok_item add column if not exists keterangan text;
+alter table toko.permintaan_stok_item add column if not exists status text not null default 'menunggu';
+alter table toko.permintaan_stok_item add column if not exists alasan_tolak text;
 alter table toko.permintaan_stok add column if not exists alasan_tolak text;
+
+do $$
+declare
+  v_nama text;
+begin
+  for v_nama in
+    select conname
+    from pg_constraint
+    where conrelid = 'toko.permintaan_stok_item'::regclass
+      and contype = 'c'
+      and pg_get_constraintdef(oid) ilike '%status%'
+  loop
+    execute format('alter table toko.permintaan_stok_item drop constraint %I', v_nama);
+  end loop;
+end $$;
+
+alter table toko.permintaan_stok_item
+  add constraint permintaan_stok_item_status_check
+  check (status in ('menunggu', 'disetujui', 'ditolak'));
+
+update toko.permintaan_stok_item i
+set status = p.status,
+    alasan_tolak = case when p.status = 'ditolak' then coalesce(i.alasan_tolak, p.alasan_tolak) else i.alasan_tolak end
+from toko.permintaan_stok p
+where p.id = i.permintaan_id
+  and p.status in ('disetujui', 'ditolak')
+  and i.status = 'menunggu';
 
 do $$
 declare
@@ -190,85 +219,78 @@ security definer
 set search_path = toko, public
 as $$
 declare
-  v_id uuid := nullif(payload->>'id', '')::uuid;
+  v_item_id uuid := nullif(payload->>'item_id', '')::uuid;
   v_minta toko.permintaan_stok%rowtype;
   v_item toko.permintaan_stok_item%rowtype;
   v_produk toko.produk%rowtype;
-  v_target jsonb := '{}'::jsonb;
-  v_kunci text;
   v_delta numeric;
-  v_masuk jsonb := '[]'::jsonb;
-  v_keluar jsonb := '[]'::jsonb;
+  v_target numeric;
   v_pb text;
   v_ket text;
 begin
   if coalesce(payload->>'peran', '') <> 'admin' then
     raise exception 'Hanya kepala toko yang bisa menyetujui perubahan stok';
   end if;
-  select * into v_minta from toko.permintaan_stok where id = v_id for update;
+  if v_item_id is null then
+    raise exception 'Pilih bahan yang disetujui';
+  end if;
+  select * into v_item from toko.permintaan_stok_item where id = v_item_id for update;
+  if not found or v_item.status <> 'menunggu' then
+    raise exception 'Bahan ini tidak menunggu persetujuan';
+  end if;
+  select * into v_minta from toko.permintaan_stok where id = v_item.permintaan_id for update;
   if not found or v_minta.status <> 'menunggu' then
     raise exception 'Permintaan ini tidak menunggu persetujuan';
   end if;
   select nomor_pb into v_pb from toko.pesanan_pembelian where id = v_minta.pesanan_id;
-  v_ket := nullif(trim('Cek fisik ' || coalesce(v_pb, '')), '');
+  v_ket := nullif(trim('Cek fisik ' || coalesce(v_pb, '') || ' · ' || coalesce(v_item.nama, '')), '');
 
-  for v_item in
-    select * from toko.permintaan_stok_item where permintaan_id = v_id
-  loop
-    if v_target ? v_item.produk_id::text then
-      raise exception 'Barang yang sama hanya sekali dalam permintaan perubahan stok';
-    end if;
-    v_target := jsonb_set(
-      v_target,
-      array[v_item.produk_id::text],
-      to_jsonb(round(v_item.stok_fisik * coalesce(nullif(v_item.konversi, 0), 1), 6))
-    );
-  end loop;
-
-  for v_kunci in select jsonb_object_keys(v_target)
-  loop
-    select * into v_produk from toko.produk where id = v_kunci::uuid for update;
-    if not found then
-      raise exception 'Barang tidak ditemukan';
-    end if;
-    v_delta := round((v_target->>v_kunci)::numeric - v_produk.stok, 6);
-    if v_delta > 0.000001 then
-      v_masuk := v_masuk || jsonb_build_array(jsonb_build_object('produk_id', v_kunci, 'qty', v_delta));
-    elsif v_delta < -0.000001 then
-      v_keluar := v_keluar || jsonb_build_array(jsonb_build_object('produk_id', v_kunci, 'qty', abs(v_delta)));
-    end if;
-  end loop;
-
-  if jsonb_array_length(v_masuk) > 0 then
+  select * into v_produk from toko.produk where id = v_item.produk_id for update;
+  if not found then
+    raise exception 'Barang tidak ditemukan';
+  end if;
+  v_target := round(v_item.stok_fisik * coalesce(nullif(v_item.konversi, 0), 1), 6);
+  v_delta := round(v_target - v_produk.stok, 6);
+  if v_delta > 0.000001 then
     perform toko.catat_penyesuaian_stok(jsonb_build_object(
       'jenis', 'masuk',
       'tanggal', current_date,
       'keterangan', v_ket,
       'dicatat_oleh', nullif(payload->>'disetujui_oleh', ''),
-      'baris', v_masuk
+      'baris', jsonb_build_array(jsonb_build_object('produk_id', v_item.produk_id, 'qty', v_delta))
     ));
-  end if;
-  if jsonb_array_length(v_keluar) > 0 then
+  elsif v_delta < -0.000001 then
     perform toko.catat_penyesuaian_stok(jsonb_build_object(
       'jenis', 'keluar',
       'tanggal', current_date,
       'keterangan', v_ket,
       'dicatat_oleh', nullif(payload->>'disetujui_oleh', ''),
-      'baris', v_keluar
+      'baris', jsonb_build_array(jsonb_build_object('produk_id', v_item.produk_id, 'qty', abs(v_delta)))
     ));
   end if;
 
   update toko.pesanan_pembelian_item i
   set stok_program = round(p.stok / coalesce(nullif(i.konversi, 0), 1), 2)
   from toko.produk p
-  where i.pesanan_id = v_minta.pesanan_id and p.id = i.produk_id;
+  where i.pesanan_id = v_minta.pesanan_id
+    and i.produk_id = v_item.produk_id
+    and p.id = i.produk_id;
 
-  update toko.permintaan_stok
-  set status = 'disetujui',
-      disetujui_oleh = nullif(payload->>'disetujui_oleh', ''),
-      diputus_at = now()
-  where id = v_id;
-  return v_id;
+  update toko.permintaan_stok_item
+  set status = 'disetujui', alasan_tolak = null
+  where id = v_item.id;
+
+  if not exists (
+    select 1 from toko.permintaan_stok_item
+    where permintaan_id = v_minta.id and status = 'menunggu'
+  ) then
+    update toko.permintaan_stok
+    set status = 'disetujui',
+        disetujui_oleh = nullif(payload->>'disetujui_oleh', ''),
+        diputus_at = now()
+    where id = v_minta.id;
+  end if;
+  return v_item.id;
 end;
 $$;
 
@@ -346,25 +368,57 @@ security definer
 set search_path = toko, public
 as $$
 declare
-  v_id uuid := nullif(payload->>'id', '')::uuid;
+  v_item_id uuid := nullif(payload->>'item_id', '')::uuid;
+  v_minta toko.permintaan_stok%rowtype;
+  v_item toko.permintaan_stok_item%rowtype;
   v_alasan text := btrim(coalesce(payload->>'alasan', ''));
 begin
   if coalesce(payload->>'peran', '') <> 'admin' then
     raise exception 'Hanya kepala toko yang bisa menolak perubahan stok';
   end if;
+  if v_item_id is null then
+    raise exception 'Pilih bahan yang ditolak';
+  end if;
   if v_alasan = '' then
     raise exception 'Alasan penolakan wajib diisi';
   end if;
-  update toko.permintaan_stok
-  set status = 'ditolak',
-      alasan_tolak = v_alasan,
-      disetujui_oleh = nullif(payload->>'disetujui_oleh', ''),
-      diputus_at = now()
-  where id = v_id and status = 'menunggu';
-  if not found then
+  select * into v_item from toko.permintaan_stok_item where id = v_item_id for update;
+  if not found or v_item.status <> 'menunggu' then
+    raise exception 'Bahan ini tidak menunggu persetujuan';
+  end if;
+  select * into v_minta from toko.permintaan_stok where id = v_item.permintaan_id for update;
+  if not found or v_minta.status <> 'menunggu' then
     raise exception 'Permintaan ini tidak menunggu persetujuan';
   end if;
-  return v_id;
+
+  update toko.permintaan_stok_item
+  set status = 'ditolak', alasan_tolak = v_alasan
+  where id = v_item.id;
+
+  if not exists (
+    select 1 from toko.permintaan_stok_item
+    where permintaan_id = v_minta.id and status = 'menunggu'
+  ) then
+    update toko.permintaan_stok
+    set status = case
+          when exists (
+            select 1 from toko.permintaan_stok_item
+            where permintaan_id = v_minta.id and status = 'disetujui'
+          ) then 'disetujui'
+          else 'ditolak'
+        end,
+        alasan_tolak = case
+          when exists (
+            select 1 from toko.permintaan_stok_item
+            where permintaan_id = v_minta.id and status = 'disetujui'
+          ) then alasan_tolak
+          else v_alasan
+        end,
+        disetujui_oleh = nullif(payload->>'disetujui_oleh', ''),
+        diputus_at = now()
+    where id = v_minta.id;
+  end if;
+  return v_item.id;
 end;
 $$;
 

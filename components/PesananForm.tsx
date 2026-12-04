@@ -384,6 +384,7 @@ export default function PesananForm({
   const [foto, setFoto] = useState<FotoBaris[]>([]);
   const [fotoTerima, setFotoTerima] = useState<FotoBaris[]>([]);
   const [nota, setNota] = useState<FotoBaris[]>([]);
+  const [buktiBayar, setBuktiBayar] = useState<FotoBaris[]>([]);
   const [cara, setCara] = useState<CaraPesanan>("");
   const [rekening, setRekening] = useState("1-1120");
   const [tempo, setTempo] = useState("");
@@ -501,9 +502,10 @@ export default function PesananForm({
           setFoto(semuaFoto.filter((item) => item.produk_id && (item.jenis == null || item.jenis === "stok")).map((item) => jadi(item, "foto.jpg")));
           setFotoTerima(semuaFoto.filter((item) => item.produk_id && item.jenis === "terima").map((item) => jadi(item, "terima.jpg")));
           setNota(semuaFoto.filter((item) => item.jenis === "nota").map((item) => jadi(item, "nota.jpg")));
+          setBuktiBayar(semuaFoto.filter((item) => item.jenis === "bayar").map((item) => jadi(item, "bayar.jpg")));
         })();
         void (async () => {
-          type BarisMinta = { produk_id: string };
+          type BarisMinta = { produk_id: string; status?: string | null; alasan_tolak?: string | null };
           type MintaRingkas = {
             status: string;
             alasan_tolak?: string | null;
@@ -511,14 +513,14 @@ export default function PesananForm({
           };
           let hasil = await db()
             .from("permintaan_stok")
-            .select("status,alasan_tolak,permintaan_stok_item(produk_id)")
+            .select("status,alasan_tolak,permintaan_stok_item(produk_id,status,alasan_tolak)")
             .eq("pesanan_id", pesananId)
             .in("status", ["menunggu", "ditolak"])
             .order("created_at", { ascending: false });
-          if (hasil.error && /alasan_tolak/i.test(hasil.error.message)) {
+          if (hasil.error && /status|alasan_tolak/i.test(hasil.error.message)) {
             const ulang = await db()
               .from("permintaan_stok")
-              .select("status,permintaan_stok_item(produk_id)")
+              .select("status,alasan_tolak,permintaan_stok_item(produk_id)")
               .eq("pesanan_id", pesananId)
               .in("status", ["menunggu", "ditolak"])
               .order("created_at", { ascending: false });
@@ -531,8 +533,9 @@ export default function PesananForm({
             const barisMinta = item.permintaan_stok_item;
             const daftar = !barisMinta ? [] : Array.isArray(barisMinta) ? barisMinta : [barisMinta];
             for (const produk of daftar) {
-              if (item.status === "menunggu") tunggu.add(produk.produk_id);
-              else if (item.status === "ditolak" && !tolak.has(produk.produk_id)) tolak.set(produk.produk_id, (item.alasan_tolak ?? "").trim());
+              const statusBaris = produk.status ?? item.status;
+              if (statusBaris === "menunggu") tunggu.add(produk.produk_id);
+              else if (statusBaris === "ditolak" && !tolak.has(produk.produk_id)) tolak.set(produk.produk_id, (produk.alasan_tolak ?? item.alasan_tolak ?? "").trim());
             }
           }
           for (const id of tunggu) tolak.delete(id);
@@ -558,8 +561,17 @@ export default function PesananForm({
     return program == null || !samaStok(program, Number(b.stokFisik.replace(",", ".")));
   });
   const bayarDulu = beli && (cara === "tunai" || cara === "transfer");
-  const perluTerima = beli && persetujuan === "disetujui" && (cara === "tempo" || bayarStatus === "lunas");
+  const perluTerima = beli && persetujuan === "disetujui" && (bayarDulu || cara === "tempo");
   const terimaSiap = isiBarang.every((b) => fotoTerima.some((item) => item.produkId === b.produk_id));
+  const syaratMasuk = (() => {
+    if (!beli || persetujuan !== "disetujui" || !cara) return "";
+    const kurang: string[] = [];
+    if (nota.length < 1) kurang.push(cara === "tempo" ? "nota atau faktur" : "nota supplier");
+    if (bayarDulu && buktiBayar.length < 1) kurang.push(cara === "tunai" ? "bukti bayar tunai" : "bukti transfer");
+    if (perluTerima && !terimaSiap) kurang.push("foto penerimaan tiap barang");
+    if (cara === "tempo" && !tempo) kurang.push("jatuh tempo");
+    return kurang.length === 0 ? "" : `Lampirkan ${kurang.join(", ")} sebelum masuk pembelian.`;
+  })();
 
   function nilaiStokProgram(b: Baris) {
     if (terkunci && b.stokProgram !== "") return Number(b.stokProgram);
@@ -618,16 +630,8 @@ export default function PesananForm({
       setError("Stok fisik wajib diisi dari cek barang");
       return;
     }
-    if (beli && lanjut && bayarDulu && bayarStatus !== "lunas") {
-      setError("Bayar dulu dari nota supplier. Barang masuk pembelian setelah pembayaran disetujui dan difoto.");
-      return;
-    }
-    if (beli && lanjut && perluTerima && !terimaSiap) {
-      setError("Setiap barang perlu foto penerimaan, maksimal 3 dan 100 KB.");
-      return;
-    }
-    if (beli && lanjut && cara === "tempo" && !tempo) {
-      setError("Isi jatuh tempo dari nota supplier sebelum masuk pembelian.");
+    if (beli && lanjut && syaratMasuk) {
+      setError(syaratMasuk);
       return;
     }
     if (lanjut && !window.confirm(beli
@@ -737,7 +741,7 @@ export default function PesananForm({
     }
   }
 
-  async function simpanFotoJenis(pesanan: string, jenis: "terima" | "nota", daftarFoto: FotoBaris[], produkId: string | null) {
+  async function simpanFotoJenis(pesanan: string, jenis: "terima" | "nota" | "bayar", daftarFoto: FotoBaris[], produkId: string | null) {
     const milik = produkId ? daftarFoto.filter((item) => item.produkId === produkId) : daftarFoto;
     let cari = db().from("lampiran_pb").select("id").eq("pesanan_id", pesanan).eq("jenis", jenis);
     cari = produkId ? cari.eq("produk_id", produkId) : cari.is("produk_id", null);
@@ -834,25 +838,27 @@ export default function PesananForm({
     }
   }
 
-  async function unggahNota(daftar: FileList | null) {
+  async function unggahLampiran(jenis: "nota" | "bayar", daftar: FileList | null) {
     if (!daftar || daftar.length === 0) return;
     setError("");
-    const sisa = 3 - nota.length;
+    const sekarang = jenis === "nota" ? nota : buktiBayar;
+    const sisa = 3 - sekarang.length;
     if (sisa <= 0) {
-      setError("Nota supplier maksimal 3 foto");
+      setError(jenis === "nota" ? "Nota supplier maksimal 3 foto" : "Bukti bayar maksimal 3 foto");
       return;
     }
     if (!idLokal) {
-      setError("Simpan pesanan dulu sebelum melampirkan nota");
+      setError("Simpan pesanan dulu sebelum melampirkan foto");
       return;
     }
     setSaving(true);
     try {
       const hasil = [];
       for (const file of Array.from(daftar).slice(0, sisa)) hasil.push(fotoSiap({ ...(await kompresFoto(file)), produkId: "" }));
-      const gabung = [...nota, ...hasil].slice(0, 3);
-      setNota(gabung);
-      await simpanFotoJenis(idLokal, "nota", gabung, null);
+      const gabung = [...sekarang, ...hasil].slice(0, 3);
+      if (jenis === "nota") setNota(gabung);
+      else setBuktiBayar(gabung);
+      await simpanFotoJenis(idLokal, jenis, gabung, null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Foto gagal diperkecil");
     } finally {
@@ -860,50 +866,16 @@ export default function PesananForm({
     }
   }
 
-  async function hapusNota(target: FotoBaris) {
-    const sisa = nota.filter((item) => !(item.isi === target.isi && item.nama === target.nama));
-    setNota(sisa);
+  async function hapusLampiran(jenis: "nota" | "bayar", target: FotoBaris) {
+    const sekarang = jenis === "nota" ? nota : buktiBayar;
+    const sisa = sekarang.filter((item) => !(item.isi === target.isi && item.nama === target.nama));
+    if (jenis === "nota") setNota(sisa);
+    else setBuktiBayar(sisa);
     if (!idLokal) return;
     try {
-      await simpanFotoJenis(idLokal, "nota", sisa, null);
+      await simpanFotoJenis(idLokal, jenis, sisa, null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Nota gagal dihapus");
-    }
-  }
-
-  async function ajukanBayar() {
-    setError("");
-    if (!idLokal) return;
-    if (nota.length < 1) {
-      setError("Lampirkan nota supplier sebelum ajukan bayar");
-      return;
-    }
-    if (!window.confirm("Ajukan pembayaran nota ini ke kepala toko? Barang belum masuk stok.")) return;
-    setSaving(true);
-    try {
-      await rpc("ajukan_bayar_pb", { id: idLokal, diajukan_oleh: user?.nama ?? "" });
-      setBayarStatus("diajukan");
-      setInfo("Pembayaran diajukan. Menunggu persetujuan kepala toko.");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal mengajukan pembayaran");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function setujuiBayar() {
-    setError("");
-    if (!idLokal) return;
-    if (!window.confirm("Setujui pembayaran ini? Uang keluar saat barang masuk pembelian.")) return;
-    setSaving(true);
-    try {
-      await rpc("setujui_bayar_pb", { id: idLokal, peran: "admin", disetujui_oleh: user?.nama ?? "" });
-      setBayarStatus("lunas");
-      setInfo("Pembayaran disetujui. Lanjutkan foto penerimaan tiap barang, lalu masuk pembelian.");
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal menyetujui pembayaran");
-    } finally {
-      setSaving(false);
+      setError(err instanceof Error ? err.message : "Lampiran gagal dihapus");
     }
   }
 
@@ -1100,12 +1072,8 @@ export default function PesananForm({
           {persetujuan === "diajukan" && (kepala
             ? `Pengajuan menunggu persetujuan${diajukanOleh ? ` dari ${diajukanOleh}` : ""}. Foto bukti ada di tiap baris, klik untuk melihat. Anda bisa mengubah isian, menyetujui, atau menghapus dengan PIN.`
             : "Menunggu persetujuan kepala toko. Foto bukti ada di tiap baris. Cetak belum bisa dipakai.")}
-          {persetujuan === "disetujui" && bayarDulu && bayarStatus === "belum" && "Disetujui. Cetak tanpa harga untuk supplier. Setelah nota supplier ada, ajukan pembayaran. Stok bertambah setelah dibayar dan barang difoto."}
-          {persetujuan === "disetujui" && bayarDulu && bayarStatus === "diajukan" && (kepala
-            ? "Nota supplier menunggu persetujuan pembayaran. Setelah disetujui, foto penerimaan tiap barang, lalu masuk pembelian."
-            : "Pembayaran sedang menunggu kepala toko. Barang belum masuk stok.")}
-          {persetujuan === "disetujui" && bayarDulu && bayarStatus === "lunas" && "Sudah dibayar. Foto penerimaan tiap barang (maksimal 3, otomatis 100 KB), lalu masuk pembelian. Nota pembelian langsung lunas."}
-          {persetujuan === "disetujui" && cara === "tempo" && "Disetujui sebagai hutang. Foto penerimaan tiap barang, isi jatuh tempo dari nota supplier, lalu masuk pembelian."}
+          {persetujuan === "disetujui" && bayarDulu && "Disetujui. Masuk pembelian aktif setelah nota supplier, bukti bayar, dan foto penerimaan tiap barang lengkap. Nota pembelian langsung lunas."}
+          {persetujuan === "disetujui" && cara === "tempo" && "Disetujui sebagai hutang. Masuk pembelian aktif setelah nota atau faktur dan foto penerimaan tiap barang lengkap. Isi jatuh tempo dari nota supplier."}
           {persetujuan === "disetujui" && !cara && "Disetujui. Cetak tanpa harga untuk supplier. Metode bayar belum dipilih, jadi masuk pembelian tetap seperti sebelumnya."}
           {persetujuan === "disetujui" && kepala && " Untuk revisi, kembalikan ke pengisian."}
         </p>
@@ -1176,7 +1144,7 @@ export default function PesananForm({
             </label>
           )}
           <p className="text-xs text-gray-500 md:col-span-3">
-            Tunai atau transfer dibayar dulu dari nota supplier, barang menyusul. Hutang menunggu barang. Jatuh tempo diisi nanti dari nota supplier, wajib saat masuk pembelian.
+            Tunai atau transfer masuk pembelian setelah nota, bukti bayar, dan foto penerimaan lengkap. Hutang cukup nota atau faktur dan foto penerimaan. Jatuh tempo diisi dari nota supplier, wajib saat masuk pembelian.
           </p>
         </div>
       )}
@@ -1310,37 +1278,6 @@ export default function PesananForm({
                       </div>
                     )}
                   </div>
-                  {perluTerima && (
-                    <div className="col-span-2 rounded-lg border border-green-200 bg-green-50 px-3 py-2 sm:col-span-6">
-                      <p className="mb-2 text-xs font-medium text-green-900">Foto penerimaan barang</p>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <label className={`inline-flex cursor-pointer rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-800 ${saving || fotoTerimaBaris(b.produk_id).length >= 3 ? "cursor-not-allowed opacity-50" : "hover:bg-gray-50"}`}>
-                          Pilih foto
-                          <input
-                            type="file"
-                            accept="image/*"
-                            multiple
-                            disabled={saving || fotoTerimaBaris(b.produk_id).length >= 3}
-                            onChange={(e) => { void unggahTerima(b.produk_id, e.target.files); e.target.value = ""; }}
-                            className="sr-only"
-                          />
-                        </label>
-                        <span className="text-xs text-gray-600">Maksimal 3 foto, otomatis diperkecil ke 100 KB.</span>
-                      </div>
-                      {fotoTerimaBaris(b.produk_id).length > 0 && (
-                        <div className="mt-2 flex flex-wrap gap-2">
-                          {fotoTerimaBaris(b.produk_id).map((item, i) => (
-                            <div key={`${item.nama}-${i}`} className="relative">
-                              <button type="button" onClick={() => setLihatFoto(item.tampil)} className="overflow-hidden rounded-lg border border-gray-200" title="Lihat foto penerimaan">
-                                <img src={item.tampil} alt={item.nama} className="h-28 w-28 object-cover" />
-                              </button>
-                              <button type="button" onClick={() => { void hapusTerima(b.produk_id, item); }} className="absolute -right-1 -top-1 rounded-full bg-white px-1 text-xs text-gray-600 shadow" aria-label="Hapus foto penerimaan">×</button>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )}
                 </>
                 );
               })()}
@@ -1357,49 +1294,97 @@ export default function PesananForm({
         Catatan
         <input value={catatan} onChange={(e) => setCatatan(e.target.value)} disabled={terkunci} className="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2 disabled:bg-gray-50" />
       </label>
-      {beli && persetujuan === "disetujui" && bayarDulu && (
-        <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-3">
-          <p className="text-sm font-medium text-amber-950">Nota supplier</p>
-          <p className="mt-1 text-xs text-amber-900">Pakai nota ini untuk pengajuan bayar. Barang masih di pesanan sampai foto penerimaan lengkap.</p>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            {bayarStatus === "belum" && (
+      {beli && persetujuan === "disetujui" && (bayarDulu || cara === "tempo") && (
+        <div className="mb-4 space-y-3">
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-3">
+            <p className="text-sm font-medium text-amber-950">1. Nota / faktur</p>
+            <p className="mt-1 text-xs text-amber-900">{nota.length > 0 ? "Sudah dilampirkan." : "Wajib sebelum masuk pembelian."}</p>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
               <label className={`inline-flex cursor-pointer rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-800 ${saving || nota.length >= 3 ? "cursor-not-allowed opacity-50" : "hover:bg-gray-50"}`}>
                 Pilih foto nota
-                <input
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  disabled={saving || nota.length >= 3}
-                  onChange={(e) => { void unggahNota(e.target.files); e.target.value = ""; }}
-                  className="sr-only"
-                />
+                <input type="file" accept="image/*" multiple disabled={saving || nota.length >= 3} onChange={(e) => { void unggahLampiran("nota", e.target.files); e.target.value = ""; }} className="sr-only" />
               </label>
+              <span className="text-xs text-gray-600">Maksimal 3 foto, otomatis 100 KB.</span>
+            </div>
+            {nota.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-2">
+                {nota.map((item, i) => (
+                  <div key={`${item.nama}-${i}`} className="relative">
+                    <button type="button" onClick={() => setLihatFoto(item.tampil)} className="overflow-hidden rounded-lg border border-gray-200" title="Lihat nota">
+                      <img src={item.tampil} alt={item.nama} className="h-28 w-28 object-cover" />
+                    </button>
+                    <button type="button" onClick={() => { void hapusLampiran("nota", item); }} className="absolute -right-1 -top-1 rounded-full bg-white px-1 text-xs text-gray-600 shadow" aria-label="Hapus nota">×</button>
+                  </div>
+                ))}
+              </div>
             )}
-            <span className="text-xs text-gray-600">Maksimal 3 foto, otomatis 100 KB.</span>
-            {bayarStatus === "belum" && (
-              <button type="button" onClick={() => { void ajukanBayar(); }} disabled={saving || user?.latihan || nota.length < 1} className="rounded-lg bg-orange-600 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50">
-                Ajukan bayar
-              </button>
-            )}
-            {bayarStatus === "diajukan" && kepala && (
-              <button type="button" onClick={() => { void setujuiBayar(); }} disabled={saving || user?.latihan} className="rounded-lg bg-orange-600 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50">
-                Setujui bayar
-              </button>
-            )}
-            {bayarStatus === "lunas" && <span className="text-xs font-medium text-green-800">Pembayaran disetujui</span>}
           </div>
-          {nota.length > 0 && (
-            <div className="mt-2 flex flex-wrap gap-2">
-              {nota.map((item, i) => (
-                <div key={`${item.nama}-${i}`} className="relative">
-                  <button type="button" onClick={() => setLihatFoto(item.tampil)} className="overflow-hidden rounded-lg border border-gray-200" title="Lihat nota">
-                    <img src={item.tampil} alt={item.nama} className="h-28 w-28 object-cover" />
-                  </button>
-                  {bayarStatus === "belum" && (
-                    <button type="button" onClick={() => { void hapusNota(item); }} className="absolute -right-1 -top-1 rounded-full bg-white px-1 text-xs text-gray-600 shadow" aria-label="Hapus nota">×</button>
-                  )}
+          {bayarDulu && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-3">
+              <p className="text-sm font-medium text-amber-950">{cara === "tunai" ? "2. Bukti bayar tunai" : "2. Bukti transfer"}</p>
+              <p className="mt-1 text-xs text-amber-900">{buktiBayar.length > 0 ? "Sudah dilampirkan." : "Wajib sebelum masuk pembelian."}</p>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <label className={`inline-flex cursor-pointer rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-800 ${saving || buktiBayar.length >= 3 ? "cursor-not-allowed opacity-50" : "hover:bg-gray-50"}`}>
+                  Pilih foto bukti
+                  <input type="file" accept="image/*" multiple disabled={saving || buktiBayar.length >= 3} onChange={(e) => { void unggahLampiran("bayar", e.target.files); e.target.value = ""; }} className="sr-only" />
+                </label>
+                <span className="text-xs text-gray-600">Maksimal 3 foto, otomatis 100 KB.</span>
+              </div>
+              {buktiBayar.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {buktiBayar.map((item, i) => (
+                    <div key={`${item.nama}-${i}`} className="relative">
+                      <button type="button" onClick={() => setLihatFoto(item.tampil)} className="overflow-hidden rounded-lg border border-gray-200" title="Lihat bukti bayar">
+                        <img src={item.tampil} alt={item.nama} className="h-28 w-28 object-cover" />
+                      </button>
+                      <button type="button" onClick={() => { void hapusLampiran("bayar", item); }} className="absolute -right-1 -top-1 rounded-full bg-white px-1 text-xs text-gray-600 shadow" aria-label="Hapus bukti bayar">×</button>
+                    </div>
+                  ))}
                 </div>
-              ))}
+              )}
+            </div>
+          )}
+          {perluTerima && (
+            <div className="rounded-lg border border-green-200 bg-green-50 px-3 py-3">
+              <p className="text-sm font-medium text-green-900">{bayarDulu ? "3. Terima barang" : "2. Terima barang"}</p>
+              <p className="mt-1 text-xs text-green-900">{terimaSiap ? "Sudah dilampirkan." : "Wajib sebelum masuk pembelian. Satu foto untuk tiap barang."}</p>
+              <div className="mt-3 space-y-3">
+                {isiBarang.map((b) => {
+                  const namaBarang = produk.find((p) => p.id === b.produk_id)?.nama ?? "Barang";
+                  const fotoBarisIni = fotoTerimaBaris(b.produk_id);
+                  return (
+                    <div key={b.key} className="rounded-lg border border-green-100 bg-white px-3 py-2">
+                      <p className="text-sm text-gray-900">{namaBarang}</p>
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <label className={`inline-flex cursor-pointer rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-800 ${saving || fotoBarisIni.length >= 3 ? "cursor-not-allowed opacity-50" : "hover:bg-gray-50"}`}>
+                          Pilih foto
+                          <input
+                            type="file"
+                            accept="image/*"
+                            multiple
+                            disabled={saving || fotoBarisIni.length >= 3}
+                            onChange={(e) => { void unggahTerima(b.produk_id, e.target.files); e.target.value = ""; }}
+                            className="sr-only"
+                          />
+                        </label>
+                        <span className="text-xs text-gray-600">Maksimal 3 foto, otomatis 100 KB.</span>
+                      </div>
+                      {fotoBarisIni.length > 0 && (
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          {fotoBarisIni.map((item, i) => (
+                            <div key={`${item.nama}-${i}`} className="relative">
+                              <button type="button" onClick={() => setLihatFoto(item.tampil)} className="overflow-hidden rounded-lg border border-gray-200" title="Lihat foto penerimaan">
+                                <img src={item.tampil} alt={item.nama} className="h-28 w-28 object-cover" />
+                              </button>
+                              <button type="button" onClick={() => { void hapusTerima(b.produk_id, item); }} className="absolute -right-1 -top-1 rounded-full bg-white px-1 text-xs text-gray-600 shadow" aria-label="Hapus foto penerimaan">×</button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>
@@ -1462,8 +1447,8 @@ export default function PesananForm({
             <button
               type="button"
               onClick={() => simpan(true)}
-              disabled={saving || user?.latihan || (bayarDulu && bayarStatus !== "lunas") || (perluTerima && !terimaSiap)}
-              title={bayarDulu && bayarStatus !== "lunas" ? "Bayar dulu dari nota supplier" : perluTerima && !terimaSiap ? "Setiap barang perlu foto penerimaan" : cara === "tempo" && !tempo ? "Isi jatuh tempo dari nota supplier" : undefined}
+              disabled={saving || user?.latihan || Boolean(syaratMasuk)}
+              title={syaratMasuk || undefined}
               className="rounded-lg bg-orange-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50"
             >
               {beli ? "Masuk pembelian" : "Masuk penjualan"}

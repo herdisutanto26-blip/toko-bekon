@@ -1,5 +1,6 @@
--- Cara bayar pesanan pembelian: tunai/transfer dibayar dulu, hutang menunggu barang.
--- Foto stok, nota supplier, dan foto penerimaan disimpan terpisah.
+-- Cara bayar pesanan pembelian.
+-- Tunai atau transfer masuk pembelian setelah nota, bukti bayar, dan foto penerimaan lengkap.
+-- Hutang masuk pembelian setelah nota atau faktur dan foto penerimaan lengkap.
 -- Jalankan sekali di SQL Editor proyek Supabase bekon-pro. Aman dijalankan ulang.
 
 alter table toko.pesanan_pembelian add column if not exists cara_bayar text;
@@ -21,7 +22,7 @@ alter table toko.pesanan_pembelian add constraint pesanan_pembelian_bayar_status
 alter table toko.lampiran_pb add column if not exists jenis text not null default 'stok';
 alter table toko.lampiran_pb drop constraint if exists lampiran_pb_jenis_cek;
 alter table toko.lampiran_pb add constraint lampiran_pb_jenis_cek
-  check (jenis in ('stok', 'nota', 'terima'));
+  check (jenis in ('stok', 'nota', 'terima', 'bayar'));
 
 create or replace function toko.simpan_foto_pb(p_pesanan uuid, p_minta uuid, p_produk uuid, p_foto jsonb)
 returns void
@@ -287,8 +288,17 @@ begin
   if v_po.persetujuan <> 'disetujui' then
     raise exception 'Pesanan belum disetujui kepala toko';
   end if;
-  if v_po.cara_bayar in ('tunai', 'transfer') and coalesce(v_po.bayar_status, 'belum') <> 'lunas' then
-    raise exception 'Pembayaran belum disetujui';
+  if v_po.cara_bayar in ('tunai', 'transfer', 'tempo') and not exists (
+    select 1 from toko.lampiran_pb
+    where pesanan_id = v_po.id and jenis = 'nota'
+  ) then
+    raise exception 'Lampirkan nota atau faktur supplier';
+  end if;
+  if v_po.cara_bayar in ('tunai', 'transfer') and not exists (
+    select 1 from toko.lampiran_pb
+    where pesanan_id = v_po.id and jenis = 'bayar'
+  ) then
+    raise exception 'Lampirkan bukti transfer atau bukti bayar tunai';
   end if;
   if v_po.cara_bayar = 'tempo' and nullif(payload->>'jatuh_tempo', '') is not null then
     v_po.jatuh_tempo := (payload->>'jatuh_tempo')::date;

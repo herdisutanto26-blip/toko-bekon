@@ -22,29 +22,37 @@ export function PengingatKeputusan() {
 
   const muat = useCallback(async () => {
     if (!user || user.peran !== "admin" || user.latihan) return;
-    const [minta, pb] = await Promise.all([
-      db()
+    let minta = await db()
+      .from("permintaan_stok")
+      .select("id,diajukan_oleh,pesanan_pembelian(nomor_pb),permintaan_stok_item(nama,status)")
+      .eq("status", "menunggu")
+      .order("created_at");
+    if (minta.error && /status/i.test(minta.error.message)) {
+      const ulang = await db()
         .from("permintaan_stok")
         .select("id,diajukan_oleh,pesanan_pembelian(nomor_pb),permintaan_stok_item(nama)")
         .eq("status", "menunggu")
-        .order("created_at"),
-      db()
-        .from("pesanan_pembelian")
-        .select("id,nomor_pb,diajukan_oleh,supplier(nama)")
-        .eq("status", "menunggu")
-        .eq("persetujuan", "diajukan")
-        .order("tanggal", { ascending: false }),
-    ]);
+        .order("created_at");
+      minta = ulang as unknown as typeof minta;
+    }
+    const pb = await db()
+      .from("pesanan_pembelian")
+      .select("id,nomor_pb,diajukan_oleh,supplier(nama)")
+      .eq("status", "menunggu")
+      .eq("persetujuan", "diajukan")
+      .order("tanggal", { ascending: false });
     const daftarStok = minta.error
       ? []
       : ((minta.data ?? []) as {
           id: string;
           diajukan_oleh: string | null;
           pesanan_pembelian: { nomor_pb: string } | { nomor_pb: string }[] | null;
-          permintaan_stok_item: { nama: string | null }[] | { nama: string | null } | null;
+          permintaan_stok_item: { nama: string | null; status?: string | null }[] | { nama: string | null; status?: string | null } | null;
         }[]).map((item) => {
           const baris = item.permintaan_stok_item;
-          const nama = (Array.isArray(baris) ? baris : baris ? [baris] : [])
+          const daftar = (Array.isArray(baris) ? baris : baris ? [baris] : [])
+            .filter((row) => !row.status || row.status === "menunggu");
+          const nama = daftar
             .map((row) => row.nama)
             .filter(Boolean)
             .slice(0, 2)
@@ -132,7 +140,15 @@ export function PengingatKeputusan() {
                 <p className="text-sm font-medium text-gray-900">Persetujuan pemesanan ({pesanan.length})</p>
                 <div className="mt-2 space-y-2">
                   {pesanan.map((item) => (
-                    <Link key={item.id} href="/pesanan-pembelian" onClick={tutup} className="flex items-center justify-between gap-3 rounded-lg border border-orange-200 bg-orange-50 px-3 py-2 text-sm">
+                    <Link
+                      key={item.id}
+                      href={`/pesanan-pembelian?buka=${item.id}`}
+                      onClick={() => {
+                        tutup();
+                        window.dispatchEvent(new CustomEvent("toko-buka-pesanan", { detail: item.id }));
+                      }}
+                      className="flex items-center justify-between gap-3 rounded-lg border border-orange-200 bg-orange-50 px-3 py-2 text-sm"
+                    >
                       <span>
                         <span className="font-medium text-gray-900">{item.nomor}{item.supplier ? ` · ${item.supplier}` : ""}</span>
                         {item.oleh && <span className="mt-0.5 block text-xs text-gray-600">Diajukan {item.oleh}</span>}

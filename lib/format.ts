@@ -67,6 +67,9 @@ export function pesanError(message: string) {
   if (/cara_bayar|bayar_status|ajukan_bayar_pb|setujui_bayar_pb/i.test(message) && /does not exist|schema cache|42703|42883|42P01|PGRST202|PGRST204|PGRST205/i.test(message)) {
     return "Metode bayar pesanan belum dipasang. Jalankan file supabase/pb-cara-bayar.sql di SQL Editor proyek bekon-pro.";
   }
+  if (/lampiran_pb_jenis/i.test(message)) {
+    return "Jenis lampiran belum lengkap. Jalankan lagi file supabase/pb-cara-bayar.sql di SQL Editor proyek bekon-pro.";
+  }
   if (/pesanan_pembelian_nomor_pb_key/i.test(message)) {
     return "Nomor pesanan hari ini sudah terpakai. Tutup form, buka pesanan baru, lalu simpan lagi.";
   }

@@ -31,7 +31,19 @@ type ItemNota = {
   produk: { nama: string; kode_sku: string | null } | { nama: string; kode_sku: string | null }[] | null;
 };
 
-type MintaItem = { produk_id?: string; nama: string | null; satuan: string | null; stok_program: number; stok_fisik: number; selisih: number; nilai: number; keterangan?: string | null };
+type MintaItem = {
+  id?: string;
+  produk_id?: string;
+  nama: string | null;
+  satuan: string | null;
+  stok_program: number;
+  stok_fisik: number;
+  selisih: number;
+  nilai: number;
+  keterangan?: string | null;
+  status?: "menunggu" | "disetujui" | "ditolak" | null;
+  alasan_tolak?: string | null;
+};
 type MintaFoto = { produk_id?: string | null; nama: string | null; isi: string };
 type PermintaanStok = {
   id: string;
@@ -216,7 +228,7 @@ export default function PersediaanPage() {
     setNota((riwayat.data ?? []) as Nota[]);
     let minta = await db()
       .from("permintaan_stok")
-      .select("id,diajukan_oleh,pesanan_pembelian(nomor_pb),permintaan_stok_item(produk_id,nama,satuan,stok_program,stok_fisik,selisih,nilai,keterangan),lampiran_pb(produk_id,nama,isi)")
+      .select("id,diajukan_oleh,pesanan_pembelian(nomor_pb),permintaan_stok_item(id,produk_id,nama,satuan,stok_program,stok_fisik,selisih,nilai,keterangan,status,alasan_tolak),lampiran_pb(produk_id,nama,isi)")
       .eq("status", "menunggu")
       .order("created_at");
     if (minta.error && /keterangan/i.test(minta.error.message)) {
@@ -226,6 +238,9 @@ export default function PersediaanPage() {
         .eq("status", "menunggu")
         .order("created_at");
       minta = ulang as unknown as typeof minta;
+    }
+    if (minta.error && /status|alasan_tolak/i.test(minta.error.message)) {
+      setError("Persetujuan per bahan belum dipasang. Jalankan file supabase/pb-stok-per-bahan.sql di SQL Editor proyek bekon-pro.");
     }
     if (!minta.error) {
       const daftar = ((minta.data ?? []) as PermintaanStok[]).map((item) => ({
@@ -266,14 +281,14 @@ export default function PersediaanPage() {
   const nilai = persediaanBuku + (nilaiStok - nilaiStokAwal) + susulan;
   const totalJual = barang.reduce((s, item) => s + nilaiJualBarang(item), 0);
 
-  async function setujuiStok(id: string, nomor: string) {
+  async function setujuiStok(id: string, nama: string) {
     if (!kepala) return;
-    if (!window.confirm(`Setujui perubahan stok untuk ${nomor}? Stok gudang akan mengikuti hasil cek fisik.`)) return;
+    if (!window.confirm(`Setujui perubahan stok untuk ${nama}? Stok gudang bahan ini langsung mengikuti cek fisik. Bahan lain tidak ikut.`)) return;
     setMenyimpan(true);
     setError("");
     try {
-      await rpc("setujui_ubah_stok", { id, peran: "admin", disetujui_oleh: user?.nama ?? "" });
-      setInfo(`${nomor} disetujui. Stok sudah mengikuti cek fisik, dan pesanannya bisa diajukan.`);
+      await rpc("setujui_ubah_stok", { item_id: id, peran: "admin", disetujui_oleh: user?.nama ?? "" });
+      setInfo(`${nama} disetujui. Stok bahan ini sudah mengikuti cek fisik.`);
       await muat();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Gagal menyetujui perubahan stok");
@@ -282,21 +297,21 @@ export default function PersediaanPage() {
     }
   }
 
-  async function tolakStok(id: string, nomor: string) {
+  async function tolakStok(id: string, nama: string) {
     if (!kepala) return;
     const alasan = (alasanTolak[id] ?? "").trim();
     if (!alasan) {
       setError("Alasan penolakan wajib diisi");
       return;
     }
-    if (!window.confirm(`Tolak perubahan stok untuk ${nomor}?\nAlasan: ${alasan}\nStok gudang tidak berubah.`)) return;
+    if (!window.confirm(`Tolak perubahan stok untuk ${nama}?\nAlasan: ${alasan}\nStok bahan ini tidak berubah.`)) return;
     setMenyimpan(true);
     setError("");
     try {
-      await rpc("tolak_ubah_stok", { id, peran: "admin", disetujui_oleh: user?.nama ?? "", alasan });
+      await rpc("tolak_ubah_stok", { item_id: id, peran: "admin", disetujui_oleh: user?.nama ?? "", alasan });
       setAlasanTolak((semua) => ({ ...semua, [id]: "" }));
       setBukaTolak(null);
-      setInfo(`${nomor} ditolak. Stok tidak berubah.`);
+      setInfo(`${nama} ditolak. Stok bahan ini tidak berubah.`);
       await muat();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Gagal menolak perubahan stok");
@@ -522,7 +537,7 @@ export default function PersediaanPage() {
             <div className="mb-3 flex items-start justify-between gap-3">
               <div>
                 <h2 className="text-lg font-semibold text-gray-900">Permintaan perubahan stok</h2>
-                <p className="mt-1 text-sm text-gray-500">Dari cek fisik pesanan pembelian. Kepala toko menyetujui, lalu stok gudang mengikuti hasil cek. Penolakan wajib disertai alasan, dan alasannya tampil di Pesanan Pembelian.</p>
+                <p className="mt-1 text-sm text-gray-500">Setiap bahan diputus sendiri. Yang disetujui langsung mengubah stok gudang, tanpa menunggu bahan lain.</p>
               </div>
               <button type="button" onClick={() => setPopupStok(false)} className="text-sm text-gray-500">Tutup</button>
             </div>
@@ -537,10 +552,13 @@ export default function PersediaanPage() {
                     <div className="mt-2 space-y-2 text-sm text-gray-700">
                       {barisMinta.map((baris, urut) => {
                         const fotoBaris = fotoMinta.filter((foto) => !baris.produk_id || foto.produk_id === baris.produk_id);
+                        const statusBaris = baris.status ?? "menunggu";
+                        const kunci = baris.id ?? `${item.id}-${urut}`;
+                        const nama = baris.nama ?? "Bahan";
                         return (
-                          <div key={`${item.id}-${urut}`}>
+                          <div key={kunci} className="rounded-lg border border-gray-100 bg-gray-50 px-3 py-2">
                             <p>
-                              {baris.nama} · program {formatJumlah(Number(baris.stok_program))} · fisik {formatJumlah(Number(baris.stok_fisik))} {baris.satuan ?? ""}
+                              {nama} · program {formatJumlah(Number(baris.stok_program))} · fisik {formatJumlah(Number(baris.stok_fisik))} {baris.satuan ?? ""}
                               {" · "}selisih {formatJumlah(Number(baris.selisih))}
                               {lihatBeli ? ` · nilai ${formatRp(Number(baris.nilai))}` : ""}
                             </p>
@@ -548,58 +566,60 @@ export default function PersediaanPage() {
                             {fotoBaris.length > 0 && (
                               <div className="mt-1 flex flex-wrap gap-2">
                                 {fotoBaris.map((foto, fotoUrut) => (
-                                  <button key={`${item.id}-foto-${urut}-${fotoUrut}`} type="button" onClick={() => tampilFoto(foto.isi)} className="overflow-hidden rounded-lg border border-gray-200" title="Lihat foto">
+                                  <button key={`${kunci}-foto-${fotoUrut}`} type="button" onClick={() => tampilFoto(foto.isi)} className="overflow-hidden rounded-lg border border-gray-200" title="Lihat foto">
                                     <img src={foto.isi} alt={foto.nama || "Bukti stok"} className="h-28 w-28 object-cover" />
                                   </button>
                                 ))}
+                              </div>
+                            )}
+                            {statusBaris === "disetujui" && <p className="mt-2 text-sm font-medium text-green-700">Disetujui. Stok bahan ini sudah mengikuti cek fisik.</p>}
+                            {statusBaris === "ditolak" && <p className="mt-2 text-sm font-medium text-red-700">Ditolak{baris.alasan_tolak ? `: ${baris.alasan_tolak}` : ""}</p>}
+                            {kepala && statusBaris === "menunggu" && baris.id && (
+                              <div className="mt-2 space-y-2">
+                                {bukaTolak === baris.id && (
+                                  <label className="block text-sm text-gray-700">
+                                    Alasan penolakan
+                                    <textarea
+                                      autoFocus
+                                      value={alasanTolak[baris.id] ?? ""}
+                                      onChange={(e) => setAlasanTolak((semua) => ({ ...semua, [baris.id ?? ""]: e.target.value }))}
+                                      placeholder="Wajib diisi"
+                                      rows={2}
+                                      className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+                                    />
+                                  </label>
+                                )}
+                                <div className="flex gap-2">
+                                  <button type="button" onClick={() => { void setujuiStok(baris.id ?? "", nama); }} disabled={menyimpan || user?.latihan || bukaTolak === baris.id} className="rounded-lg bg-orange-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">
+                                    Setujui
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (bukaTolak !== baris.id) {
+                                        setError("");
+                                        setBukaTolak(baris.id ?? null);
+                                        return;
+                                      }
+                                      void tolakStok(baris.id ?? "", nama);
+                                    }}
+                                    disabled={menyimpan || user?.latihan || (bukaTolak === baris.id && !(alasanTolak[baris.id] ?? "").trim())}
+                                    className="rounded-lg border border-red-300 px-3 py-2 text-sm font-medium text-red-700 disabled:opacity-50"
+                                  >
+                                    Tolak
+                                  </button>
+                                  {bukaTolak === baris.id && (
+                                    <button type="button" onClick={() => setBukaTolak(null)} disabled={menyimpan} className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 disabled:opacity-50">
+                                      Batal
+                                    </button>
+                                  )}
+                                </div>
                               </div>
                             )}
                           </div>
                         );
                       })}
                     </div>
-                    {kepala && (
-                      <div className="mt-3 space-y-2">
-                        {bukaTolak === item.id && (
-                          <label className="block text-sm text-gray-700">
-                            Alasan penolakan
-                            <textarea
-                              autoFocus
-                              value={alasanTolak[item.id] ?? ""}
-                              onChange={(e) => setAlasanTolak((semua) => ({ ...semua, [item.id]: e.target.value }))}
-                              placeholder="Wajib diisi"
-                              rows={2}
-                              className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
-                            />
-                          </label>
-                        )}
-                        <div className="flex gap-2">
-                          <button type="button" onClick={() => { void setujuiStok(item.id, pb); }} disabled={menyimpan || user?.latihan || bukaTolak === item.id} className="rounded-lg bg-orange-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">
-                            Setujui
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (bukaTolak !== item.id) {
-                                setError("");
-                                setBukaTolak(item.id);
-                                return;
-                              }
-                              void tolakStok(item.id, pb);
-                            }}
-                            disabled={menyimpan || user?.latihan || (bukaTolak === item.id && !(alasanTolak[item.id] ?? "").trim())}
-                            className="rounded-lg border border-red-300 px-3 py-2 text-sm font-medium text-red-700 disabled:opacity-50"
-                          >
-                            Tolak
-                          </button>
-                          {bukaTolak === item.id && (
-                            <button type="button" onClick={() => setBukaTolak(null)} disabled={menyimpan} className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 disabled:opacity-50">
-                              Batal
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    )}
                   </div>
                 );
               })}

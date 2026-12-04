@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import PesananForm from "@/components/PesananForm";
 import SaringTanggal from "@/components/SaringTanggal";
@@ -44,11 +45,9 @@ function statusBaris(row: Pb, catatan: Record<string, CatatanPb>) {
   if (c?.perluUbah && row.persetujuan === "belum") return { judul: "Belum diajukan", detail: "Masih ada stok yang perlu diubah", kelas: "text-amber-800" };
   if (c?.siapAjukan) return { judul: "Belum diajukan", detail: "Stok sudah disetujui. Segera ajukan.", kelas: "text-amber-800" };
   if (row.persetujuan === "disetujui" && (row.cara_bayar === "tunai" || row.cara_bayar === "transfer")) {
-    if (row.bayar_status === "lunas") return { judul: "Sudah dibayar", detail: "Foto penerimaan, lalu masuk pembelian", kelas: "text-green-700" };
-    if (row.bayar_status === "diajukan") return { judul: "Menunggu acc bayar", detail: "Nota supplier sudah diajukan", kelas: "text-amber-800" };
-    return { judul: "Disetujui", detail: "Cetak PO, lalu ajukan bayar dari nota supplier", kelas: "text-green-700" };
+    return { judul: "Disetujui", detail: "Lampirkan nota, bukti bayar, dan foto penerimaan", kelas: "text-green-700" };
   }
-  if (row.persetujuan === "disetujui" && row.cara_bayar === "tempo") return { judul: "Disetujui · hutang", detail: "Foto penerimaan, isi jatuh tempo dari nota, lalu masuk pembelian", kelas: "text-green-700" };
+  if (row.persetujuan === "disetujui" && row.cara_bayar === "tempo") return { judul: "Disetujui · hutang", detail: "Lampirkan nota dan foto penerimaan, lalu masuk pembelian", kelas: "text-green-700" };
   if (row.persetujuan === "disetujui") return { judul: "Disetujui", detail: "Cetak tanpa harga untuk supplier", kelas: "text-green-700" };
   if (row.persetujuan === "diajukan") return { judul: "Menunggu acc", detail: "", kelas: "font-medium text-amber-800" };
   return { judul: "Belum diajukan", detail: "", kelas: "text-gray-500" };
@@ -77,6 +76,7 @@ function Dialog({
 }
 
 export default function PesananPembelianPage() {
+  const router = useRouter();
   const [cari, setCari] = useState("");
   const [rows, setRows] = useState<Pb[]>([]);
   const [memuat, setMemuat] = useState(true);
@@ -90,6 +90,24 @@ export default function PesananPembelianPage() {
   const [catatan, setCatatan] = useState<Record<string, CatatanPb>>({});
   const [pengingat, setPengingat] = useState(false);
   const pengingatAwal = useRef(false);
+
+  useEffect(() => {
+    const dariUrl = new URLSearchParams(window.location.search).get("buka");
+    if (dariUrl) setUbahId(dariUrl);
+    function bukaDariPengingat(event: Event) {
+      const id = (event as CustomEvent<string>).detail;
+      if (id) setUbahId(id);
+    }
+    window.addEventListener("toko-buka-pesanan", bukaDariPengingat);
+    return () => window.removeEventListener("toko-buka-pesanan", bukaDariPengingat);
+  }, []);
+
+  function tutupPesanan() {
+    setUbahId(null);
+    if (new URLSearchParams(window.location.search).has("buka")) {
+      router.replace("/pesanan-pembelian", { scroll: false });
+    }
+  }
 
   useEffect(() => {
     let batal = false;
@@ -201,7 +219,7 @@ export default function PesananPembelianPage() {
 
   function selesai(hasil: { nomor: string; pembelianId?: string; persetujuan?: "belum" | "diajukan" | "disetujui"; dihapus?: boolean; mintaStok?: boolean }) {
     setTambah(false);
-    setUbahId(null);
+    tutupPesanan();
     const pesan = hasil.dihapus
       ? `${hasil.nomor} dihapus.`
       : hasil.mintaStok
@@ -234,7 +252,7 @@ export default function PesananPembelianPage() {
         </button>
       </div>
       <p className="mb-4 max-w-2xl text-sm text-gray-500">
-        Pesanan ke supplier. Tunai atau transfer dibayar dulu dari nota, hutang menunggu barang. Stok bertambah setelah foto penerimaan dan masuk pembelian.
+        Pesanan ke supplier. Tunai atau transfer masuk pembelian setelah nota, bukti bayar, dan foto penerimaan lengkap. Hutang cukup nota dan foto penerimaan.
       </p>
       {(siapAjukan.length > 0 || siapCetak.length > 0) && (
         <button type="button" onClick={() => setPengingat(true)} className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900">
@@ -333,7 +351,7 @@ export default function PesananPembelianPage() {
             )}
             {siapCetak.length > 0 && (
               <div>
-                <p className="text-sm text-gray-700">Pengajuan sudah disetujui. Cetak tanpa harga untuk supplier. Tunai atau transfer lanjut ajukan bayar. Hutang menunggu foto penerimaan.</p>
+                <p className="text-sm text-gray-700">Pengajuan sudah disetujui. Cetak tanpa harga untuk supplier. Masuk pembelian menunggu nota dan foto penerimaan. Tunai atau transfer juga menunggu bukti bayar.</p>
                 <div className="mt-2 space-y-2">
                   {siapCetak.map((row) => (
                     <button key={row.id} type="button" onClick={() => { setPengingat(false); setUbahId(row.id); }} className="flex w-full items-center justify-between rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-left text-sm">
@@ -353,8 +371,8 @@ export default function PesananPembelianPage() {
         </Dialog>
       )}
       {ubahId && (
-        <Dialog judul="Ubah pesanan pembelian" onTutup={() => setUbahId(null)}>
-          <PesananForm key={ubahId} beli pesananId={ubahId} onBatal={() => setUbahId(null)} onTersimpan={selesai} />
+        <Dialog judul="Ubah pesanan pembelian" onTutup={tutupPesanan}>
+          <PesananForm key={ubahId} beli pesananId={ubahId} onBatal={tutupPesanan} onTersimpan={selesai} />
         </Dialog>
       )}
       </div>
