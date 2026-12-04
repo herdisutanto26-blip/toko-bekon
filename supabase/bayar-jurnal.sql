@@ -180,9 +180,17 @@ begin
     v_ket := 'Pelunasan piutang ' || coalesce(v_nama_pihak, 'umum') || ': ' || v_ket;
   end if;
 
-  select count(*) + 1 into v_n from toko.jurnal
-  where nomor like 'JU-' || to_char(v_tanggal, 'YYMMDD') || '-%';
-  v_nomor := 'JU-' || to_char(v_tanggal, 'YYMMDD') || '-' || lpad(v_n::text, 3, '0');
+  if v_jenis = 'hutang' then
+    select coalesce(max(substring(nomor from '([0-9]+)$')::int), 0) + 1 into v_n
+    from toko.jurnal
+    where nomor like 'BH-' || to_char(v_tanggal, 'YYMMDD') || '-%';
+    v_nomor := 'BH-' || to_char(v_tanggal, 'YYMMDD') || '-' || lpad(v_n::text, 3, '0');
+  else
+    select coalesce(max(substring(nomor from '([0-9]+)$')::int), 0) + 1 into v_n
+    from toko.jurnal
+    where nomor like 'BP-' || to_char(v_tanggal, 'YYMMDD') || '-%';
+    v_nomor := 'BP-' || to_char(v_tanggal, 'YYMMDD') || '-' || lpad(v_n::text, 3, '0');
+  end if;
 
   insert into toko.jurnal (id, nomor, tanggal, jenis, keterangan, dicatat_oleh)
   values (
@@ -238,3 +246,14 @@ $$;
 
 grant execute on function toko.atur_jatuh_tempo(jsonb) to anon, authenticated, service_role;
 grant execute on function toko.catat_pelunasan_banyak(jsonb) to anon, authenticated, service_role;
+
+update toko.jurnal
+set nomor = 'BH-' || substring(nomor from 4)
+where jenis = 'pelunasan_hutang'
+  and nomor like 'JU-%';
+
+update toko.jurnal
+set nomor = 'BP-' || substring(nomor from 4)
+where jenis = 'pelunasan_piutang'
+  and nomor like 'JU-%'
+  and keterangan ilike 'Pelunasan piutang%';

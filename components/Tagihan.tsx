@@ -266,7 +266,7 @@ export default function Tagihan({ mode }: { mode: "piutang" | "hutang" }) {
         baris: baris.map((b) => ({ id: b.id, jumlah: b.jumlah })),
       });
       setPopupBayar(false);
-      setInfo(`Jurnal ${nomor} tercatat.`);
+      setInfo(`Pembayaran ${nomor} tercatat.`);
       setJumlah({});
       muat();
     } catch (err) {
