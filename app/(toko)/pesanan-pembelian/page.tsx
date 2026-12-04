@@ -115,7 +115,7 @@ export default function PesananPembelianPage() {
           if (dari) ulang = ulang.gte("tanggal", dari);
           if (sampai) ulang = ulang.lte("tanggal", sampai);
           const hasil = await ulang.order("tanggal", { ascending: false }).order("id").limit(dari || sampai ? 500 : 200);
-          dataAkhir = hasil.data;
+          dataAkhir = hasil.data as typeof data;
           gagal = hasil.error;
         }
         if (gagal) {
