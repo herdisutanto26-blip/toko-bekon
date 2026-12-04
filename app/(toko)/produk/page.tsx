@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import InputUang from "@/components/InputUang";
 import { supabase } from "@/lib/supabase";
-import { semua } from "@/lib/api";
+import { hashPin, semua } from "@/lib/api";
+import { pesanError } from "@/lib/format";
 import { bolehLihatHargaBeli, bolehUbahMaster, useAuth } from "@/lib/auth";
 import type { Produk, ProdukKemasan, KategoriProduk, Satuan } from "@/lib/types";
 import ProdukModal from "./ProdukModal";
@@ -51,6 +52,10 @@ export default function ProdukPage() {
   const [editData, setEditData] = useState<Produk | null>(null);
   const [editHarga, setEditHarga] = useState<EditHarga | null>(null);
   const [pesanHarga, setPesanHarga] = useState("");
+  const [pinTarget, setPinTarget] = useState<BarisProduk | null>(null);
+  const [pin, setPin] = useState("");
+  const [pinError, setPinError] = useState("");
+  const [pinSibuk, setPinSibuk] = useState(false);
   const [layarMeja, setLayarMeja] = useState(false);
   const hargaRef = useRef<EditHarga | null>(null);
   const lewatiBlur = useRef(false);
@@ -142,10 +147,54 @@ export default function ProdukPage() {
     setModalOpen(true);
   }
 
-  async function handleNonaktif(id: string) {
-    if (!bolehUbah) return;
-    if (!confirm("Nonaktifkan produk ini?")) return;
-    await supabase.schema("toko").from("produk").update({ aktif: false }).eq("id", id);
+  function mintaNonaktif(p: BarisProduk) {
+    if (!bolehUbah || user?.latihan) return;
+    setPin("");
+    setPinError("");
+    setPinTarget(p);
+  }
+
+  function batalNonaktif() {
+    if (pinSibuk) return;
+    setPinTarget(null);
+    setPin("");
+    setPinError("");
+  }
+
+  async function konfirmasiNonaktif() {
+    if (!pinTarget || !user || pinSibuk || user.latihan) return;
+    if (!pin.trim()) {
+      setPinError("PIN wajib diisi");
+      return;
+    }
+    setPinSibuk(true);
+    setPinError("");
+    const pinHash = await hashPin(pin.trim());
+    const cek = await supabase.schema("toko").from("pengguna").select("pin_hapus_hash").eq("id", user.id).eq("peran", "admin").maybeSingle();
+    if (cek.error) {
+      setPinError(pesanError(cek.error.message));
+      setPinSibuk(false);
+      return;
+    }
+    const tersimpan = (cek.data as { pin_hapus_hash?: string | null } | null)?.pin_hapus_hash;
+    if (!tersimpan) {
+      setPinError("PIN hapus belum diatur. Atur di menu Akses & Akun.");
+      setPinSibuk(false);
+      return;
+    }
+    if (tersimpan !== pinHash) {
+      setPinError("PIN salah");
+      setPinSibuk(false);
+      return;
+    }
+    const { error } = await supabase.schema("toko").from("produk").update({ aktif: false }).eq("id", pinTarget.id);
+    setPinSibuk(false);
+    if (error) {
+      setPinError(error.message);
+      return;
+    }
+    setPin("");
+    setPinTarget(null);
     fetchData();
   }
 
@@ -368,7 +417,7 @@ export default function ProdukPage() {
                         Edit
                       </button>
                       <button
-                        onClick={() => handleNonaktif(p.id)}
+                        onClick={() => mintaNonaktif(p)}
                         className="flex-1 rounded-lg border border-red-200 bg-red-50 py-2.5 text-sm font-semibold text-red-700"
                       >
                         Nonaktif
@@ -463,7 +512,7 @@ export default function ProdukPage() {
                             Edit
                           </button>
                           <button
-                            onClick={() => handleNonaktif(p.id)}
+                            onClick={() => mintaNonaktif(p)}
                             className="text-sm font-semibold text-red-700 hover:underline"
                           >
                             Nonaktif
@@ -477,6 +526,37 @@ export default function ProdukPage() {
             </table>
           </div>
         </>
+      )}
+
+      {pinTarget && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-3 sm:items-center sm:p-4">
+          <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl">
+            <h2 className="font-semibold text-gray-900">Nonaktifkan produk</h2>
+            <p className="mt-2 text-sm text-gray-600">
+              {pinTarget.nama} akan hilang dari daftar, persediaan, dan pesanan baru. Nota yang sudah tercatat tetap ada.
+            </p>
+            <p className="mt-3 text-xs text-gray-500">PIN hapus, bukan kata sandi masuk. Atur di Akses & Akun.</p>
+            {pinError && <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{pinError}</p>}
+            <input
+              type="password"
+              value={pin}
+              onChange={(e) => setPin(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void konfirmasiNonaktif(); } }}
+              autoFocus
+              autoComplete="off"
+              placeholder="PIN hapus"
+              className="mt-2 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
+            />
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" onClick={batalNonaktif} disabled={pinSibuk} className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 disabled:opacity-50">
+                Batal
+              </button>
+              <button type="button" onClick={() => { void konfirmasiNonaktif(); }} disabled={pinSibuk || !pin.trim() || user?.latihan} className="rounded-lg bg-red-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">
+                {pinSibuk ? "Memeriksa..." : "Nonaktifkan"}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {modalOpen && (

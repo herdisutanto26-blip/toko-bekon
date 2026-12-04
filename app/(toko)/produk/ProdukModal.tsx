@@ -61,6 +61,15 @@ function pisahCatatan(teks: string) {
   };
 }
 
+type BarisKemasan = {
+  kunci: string;
+  id: string | null;
+  satuan: string;
+  harga: number;
+  konversi: string;
+  isi: string;
+};
+
 type Props = {
   editData: Produk | null;
   kategoriList: KategoriProduk[];
@@ -68,6 +77,36 @@ type Props = {
   onClose: () => void;
   onSaved: () => void;
 };
+
+function teksDesimal(nilai: number) {
+  if (!Number.isFinite(nilai)) return "";
+  return nilai.toLocaleString("id-ID", { maximumFractionDigits: 6, useGrouping: false });
+}
+
+function parseDesimal(teks: string) {
+  const t = teks.trim().replace(/\s/g, "").replace(",", ".");
+  if (!t || t === "." || t === "-") return null;
+  const n = Number(t);
+  return Number.isFinite(n) ? n : null;
+}
+
+function barisKemasan(k: ProdukKemasan): BarisKemasan {
+  const konv = Number(k.konversi) > 0 ? Number(k.konversi) : 1;
+  return {
+    kunci: k.id,
+    id: k.id,
+    satuan: k.satuan,
+    harga: Math.round(Number(k.harga_jual) || 0),
+    konversi: teksDesimal(konv),
+    isi: teksDesimal(1 / konv),
+  };
+}
+
+function kemasanAwal(editData: Produk | null): BarisKemasan[] {
+  return [...(editData?.kemasan ?? [])]
+    .sort((a, b) => a.satuan.localeCompare(b.satuan, "id"))
+    .map(barisKemasan);
+}
 
 function nilaiAwal(editData: Produk | null) {
   const pecah = pisahCatatan(editData?.keterangan ?? "");
@@ -89,9 +128,131 @@ function nilaiAwal(editData: Produk | null) {
   };
 }
 
+function KemasanForm({
+  kemasan,
+  namaStok,
+  hargaStok,
+  satuanPilihan,
+  onUbah,
+  onHargaStok,
+  onTambah,
+  onHapus,
+}: {
+  kemasan: BarisKemasan[];
+  namaStok: string;
+  hargaStok: number;
+  satuanPilihan: string[];
+  onUbah: (kunci: string, bagian: Partial<BarisKemasan>) => void;
+  onHargaStok: (nilai: number) => void;
+  onTambah: () => void;
+  onHapus: (kunci: string) => void;
+}) {
+  const urut = [...kemasan].sort((a, b) => {
+    const dasar = (satuan: string) => (namaStok && satuan.trim().toLowerCase() === namaStok.toLowerCase() ? 0 : 1);
+    return dasar(a.satuan) - dasar(b.satuan) || a.satuan.localeCompare(b.satuan, "id");
+  });
+
+  return (
+    <div className="rounded-lg border border-orange-200 bg-orange-50 px-3 py-3">
+      <div className="mb-2 flex items-start justify-between gap-3">
+        <div>
+          <p className="text-sm font-semibold text-gray-900">Kemasan dan konversi</p>
+          <p className="mt-0.5 text-xs text-orange-950">
+            Stok gudang tetap di {namaStok || "satuan yang dipilih"} dan angka stok yang sudah tercatat tidak ikut berubah. Ubah isi atau harga di sini kalau ada revisi. Contoh: 1 sak = 40 kg.
+          </p>
+        </div>
+        <button type="button" onClick={onTambah} className="shrink-0 text-sm font-medium text-orange-700">
+          Tambah
+        </button>
+      </div>
+      {urut.length === 0 && (
+        <p className="text-sm text-gray-600">Belum ada kemasan lain. Tambah kalau barang ini dijual dalam lebih dari satu satuan.</p>
+      )}
+      <div className="space-y-3">
+        {urut.map((row) => {
+          const dasar = namaStok !== "" && row.satuan.trim().toLowerCase() === namaStok.toLowerCase();
+          const nama = row.satuan.trim() || "kemasan";
+          return (
+            <div key={row.kunci} className="rounded-lg border border-orange-100 bg-white px-3 py-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-gray-700">Satuan</label>
+                  <input
+                    value={row.satuan}
+                    list="daftar-satuan-kemasan"
+                    onChange={(e) => onUbah(row.kunci, { satuan: e.target.value })}
+                    placeholder={namaStok || "kg"}
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-gray-700">Harga jual</label>
+                  <InputUang
+                    value={dasar ? hargaStok : row.harga}
+                    onChange={(nilai) => {
+                      const angka = nilai === "" ? 0 : Number(nilai);
+                      if (dasar) onHargaStok(angka);
+                      else onUbah(row.kunci, { harga: angka });
+                    }}
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-right text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
+                  />
+                </div>
+              </div>
+              {dasar ? (
+                <p className="mt-2 text-xs text-gray-600">Satuan stok. 1 {nama} = 1 stok gudang. Harga jual di atas ikut harga jual utama.</p>
+              ) : (
+                <div className="mt-2 space-y-2">
+                  <label className="flex items-center gap-2 text-sm text-gray-800">
+                    <span className="shrink-0">1 {nama} =</span>
+                    <input
+                      value={row.konversi}
+                      inputMode="decimal"
+                      onChange={(e) => {
+                        const konversi = e.target.value;
+                        const n = parseDesimal(konversi);
+                        onUbah(row.kunci, { konversi, isi: n != null && n > 0 ? teksDesimal(1 / n) : row.isi });
+                      }}
+                      className="w-24 rounded-lg border border-gray-300 px-2 py-1.5 text-right text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
+                    />
+                    <span className="shrink-0">{namaStok || "satuan stok"}</span>
+                  </label>
+                  <label className="flex items-center gap-2 text-sm text-gray-800">
+                    <span className="shrink-0">1 {namaStok || "satuan stok"} =</span>
+                    <input
+                      value={row.isi}
+                      inputMode="decimal"
+                      onChange={(e) => {
+                        const isi = e.target.value;
+                        const n = parseDesimal(isi);
+                        onUbah(row.kunci, { isi, konversi: n != null && n > 0 ? teksDesimal(1 / n) : row.konversi });
+                      }}
+                      className="w-24 rounded-lg border border-gray-300 px-2 py-1.5 text-right text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
+                    />
+                    <span className="shrink-0">{nama}</span>
+                  </label>
+                </div>
+              )}
+              {!dasar && (
+                <button type="button" onClick={() => onHapus(row.kunci)} className="mt-2 text-xs text-red-600">
+                  Hapus kemasan
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <datalist id="daftar-satuan-kemasan">
+        {satuanPilihan.map((nama) => <option key={nama} value={nama} />)}
+      </datalist>
+    </div>
+  );
+}
+
 export default function ProdukModal({ editData, kategoriList, satuanList, onClose, onSaved }: Props) {
   const [form, setForm] = useState(() => nilaiAwal(editData));
+  const [kemasan, setKemasan] = useState<BarisKemasan[]>(() => kemasanAwal(editData));
   const [supplierPilihan, setSupplierPilihan] = useState<string[]>([]);
+  const produkIdTersimpan = useRef<string | null>(editData?.id ?? null);
   const [saving, setSaving] = useState(false);
   const [generatingSku, setGeneratingSku] = useState(false);
   const [error, setError] = useState("");
@@ -134,6 +295,68 @@ export default function ProdukModal({ editData, kategoriList, satuanList, onClos
     setForm((f) => ({ ...f, [key]: value }));
   }
 
+  function ubahKemasan(kunci: string, bagian: Partial<BarisKemasan>) {
+    setKemasan((daftar) => daftar.map((row) => (row.kunci === kunci ? { ...row, ...bagian } : row)));
+  }
+
+  async function simpanKemasan(produkId: string, namaStok: string) {
+    const toko = supabase.schema("toko");
+    const siap = kemasan
+      .map((row) => ({
+        ...row,
+        satuan: row.satuan.trim(),
+        konv: parseDesimal(row.konversi),
+      }))
+      .filter((row) => row.satuan);
+    const dasarAda = siap.some((row) => row.satuan.toLowerCase() === namaStok.toLowerCase());
+    if (namaStok && siap.length > 0 && !dasarAda) {
+      siap.unshift({
+        kunci: "dasar-otomatis",
+        id: null,
+        satuan: namaStok,
+        harga: Number(form.harga_jual),
+        konversi: "1",
+        isi: "1",
+        konv: 1,
+      });
+    }
+    const hanyaDasar = siap.length === 1
+      && siap[0].satuan.toLowerCase() === namaStok.toLowerCase()
+      && siap[0].id == null
+      && !(editData?.kemasan?.length);
+    if (siap.length === 0 || hanyaDasar) {
+      const hapusKosong = (editData?.kemasan ?? []).map((row) => row.id);
+      if (hapusKosong.length === 0) return "";
+      const { error } = await toko.from("produk_kemasan").delete().in("id", hapusKosong);
+      return error?.message ?? "";
+    }
+    const nama = siap.map((row) => row.satuan.toLowerCase());
+    if (new Set(nama).size !== nama.length) return "Satuan kemasan tidak boleh sama.";
+    for (const row of siap) {
+      const dasar = namaStok !== "" && row.satuan.toLowerCase() === namaStok.toLowerCase();
+      if (!dasar && !(row.konv != null && row.konv > 0)) return `Isi konversi untuk ${row.satuan}.`;
+      const payload = {
+        produk_id: produkId,
+        satuan: row.satuan,
+        harga_jual: dasar ? Number(form.harga_jual) : Number(row.harga) || 0,
+        konversi: dasar ? 1 : Math.round((row.konv as number) * 1e6) / 1e6,
+      };
+      const { error } = row.id
+        ? await toko.from("produk_kemasan").update(payload).eq("id", row.id)
+        : await toko.from("produk_kemasan").insert(payload);
+      if (error) {
+        return /produk_kemasan|schema cache|PGRST204/i.test(error.message)
+          ? "Tabel kemasan belum ada. Jalankan supabase/produk-kemasan.sql di SQL Editor, lalu simpan lagi."
+          : error.message;
+      }
+    }
+    const tetap = new Set(siap.map((row) => row.id).filter(Boolean));
+    const hapus = (editData?.kemasan ?? []).map((row) => row.id).filter((id) => !tetap.has(id));
+    if (hapus.length === 0) return "";
+    const { error } = await toko.from("produk_kemasan").delete().in("id", hapus);
+    return error?.message ?? "";
+  }
+
   async function handleSave() {
     if (!form.nama.trim()) { setError("Nama produk wajib diisi"); return; }
     setSaving(true);
@@ -158,15 +381,27 @@ export default function ProdukModal({ editData, kategoriList, satuanList, onClos
     };
 
     const toko = supabase.schema("toko");
-    const { error: err } = editData
-      ? await toko.from("produk").update(payload).eq("id", editData.id)
-      : await toko.from("produk").insert(payload);
+    let produkId = produkIdTersimpan.current;
+    const { error: err } = produkId
+      ? await toko.from("produk").update(payload).eq("id", produkId)
+      : await toko.from("produk").insert(payload).select("id").single().then((hasil) => {
+          produkId = hasil.data?.id ?? null;
+          return { error: hasil.error };
+        });
 
-    setSaving(false);
-    if (err) {
-      setError(/merek|spek|nama_supplier|schema cache|PGRST204/i.test(err.message)
+    if (err || !produkId) {
+      setSaving(false);
+      setError(err && /merek|spek|nama_supplier|schema cache|PGRST204/i.test(err.message)
         ? "Kolom merek, spek, dan supplier belum ada di database. Jalankan file supabase/produk-merek.sql di SQL Editor Supabase, lalu simpan lagi."
-        : err.message);
+        : err?.message || "Produk gagal disimpan.");
+      return;
+    }
+    produkIdTersimpan.current = produkId;
+    const namaStok = satuanList.find((s) => s.id === form.satuan_id)?.nama.trim() ?? "";
+    const gagalKemasan = await simpanKemasan(produkId, namaStok);
+    setSaving(false);
+    if (gagalKemasan) {
+      setError(gagalKemasan);
       return;
     }
     onSaved();
@@ -325,30 +560,23 @@ export default function ProdukModal({ editData, kategoriList, satuanList, onClos
             </div>
           </div>
 
-          {(editData?.kemasan?.length ?? 0) > 1 && (
-            <div className="rounded-lg border border-orange-200 bg-orange-50 px-3 py-2">
-              <p className="text-xs font-medium text-orange-950 mb-1">Harga jual per kemasan</p>
-              <ul className="text-sm text-gray-800 space-y-0.5">
-                {[...(editData?.kemasan ?? [])]
-                  .sort((a: ProdukKemasan, b: ProdukKemasan) => {
-                    const stok = satuanList.find((s) => s.id === form.satuan_id)?.nama.toLowerCase() ?? "";
-                    const rank = (satuan: string) => (satuan.toLowerCase() === stok ? 0 : 1);
-                    return rank(a.satuan) - rank(b.satuan) || a.satuan.localeCompare(b.satuan, "id");
-                  })
-                  .map((k) => (
-                    <li key={k.id}>
-                      {k.satuan} · Rp {Math.round(Number(k.harga_jual) || 0).toLocaleString("id-ID")}
-                      {k.konversi != null && Number(k.konversi) !== 1
-                        ? ` · 1 ${k.satuan} = ${Number(k.konversi).toLocaleString("id-ID")} satuan stok`
-                        : ""}
-                    </li>
-                  ))}
-              </ul>
-              <p className="text-[11px] text-orange-900 mt-1">
-                Harga jual di atas adalah harga satuan stok. Stok gudang tetap di satuan itu.
-              </p>
-            </div>
-          )}
+          <KemasanForm
+            kemasan={kemasan}
+            namaStok={satuanList.find((s) => s.id === form.satuan_id)?.nama.trim() ?? ""}
+            hargaStok={Number(form.harga_jual) || 0}
+            satuanPilihan={satuanList.map((s) => s.nama)}
+            onUbah={ubahKemasan}
+            onHargaStok={(nilai) => set("harga_jual", nilai)}
+            onTambah={() => setKemasan((daftar) => [...daftar, {
+              kunci: crypto.randomUUID(),
+              id: null,
+              satuan: "",
+              harga: 0,
+              konversi: "",
+              isi: "",
+            }])}
+            onHapus={(kunci) => setKemasan((daftar) => daftar.filter((row) => row.kunci !== kunci))}
+          />
 
           <div>
             <label className="mb-1 block text-sm font-semibold text-gray-900">Keterangan</label>
