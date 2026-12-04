@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import InputUang from "@/components/InputUang";
 import { supabase } from "@/lib/supabase";
 import { semua } from "@/lib/api";
 import { bolehLihatHargaBeli, bolehUbahMaster, useAuth } from "@/lib/auth";
@@ -24,6 +25,8 @@ function formatRp(n: number) {
   return "Rp " + Math.round(Number(n) || 0).toLocaleString("id-ID");
 }
 
+type EditHarga = { produkId: string; kemasanId: string | null; nilai: string };
+
 function kemasanUrut(p: Produk): ProdukKemasan[] {
   const daftar = p.kemasan ?? [];
   const stok = (p.satuan as Satuan | undefined)?.nama?.toLowerCase() ?? "";
@@ -46,6 +49,12 @@ export default function ProdukPage() {
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
   const [editData, setEditData] = useState<Produk | null>(null);
+  const [editHarga, setEditHarga] = useState<EditHarga | null>(null);
+  const [pesanHarga, setPesanHarga] = useState("");
+  const [layarMeja, setLayarMeja] = useState(false);
+  const hargaRef = useRef<EditHarga | null>(null);
+  const lewatiBlur = useRef(false);
+  const simpanKunci = useRef(false);
 
   async function fetchData() {
     setLoading(true);
@@ -102,6 +111,14 @@ export default function ProdukPage() {
 
   useEffect(() => { fetchData(); }, []);
 
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 768px)");
+    const sinkron = () => setLayarMeja(mq.matches);
+    sinkron();
+    mq.addEventListener("change", sinkron);
+    return () => mq.removeEventListener("change", sinkron);
+  }, []);
+
   const filtered = produkList.filter((p) => {
     const kata = search.toLowerCase();
     const matchSearch = p.nama.toLowerCase().includes(kata) ||
@@ -130,6 +147,128 @@ export default function ProdukPage() {
     if (!confirm("Nonaktifkan produk ini?")) return;
     await supabase.schema("toko").from("produk").update({ aktif: false }).eq("id", id);
     fetchData();
+  }
+
+  function mulaiHarga(p: BarisProduk, kemasanId: string | null, harga: number) {
+    if (!bolehUbah || simpanKunci.current) return;
+    const next = { produkId: p.id, kemasanId, nilai: String(Math.round(Number(harga) || 0)) };
+    hargaRef.current = next;
+    setEditHarga(next);
+    setPesanHarga("");
+  }
+
+  function ubahHarga(nilai: string) {
+    setEditHarga((sekarang) => {
+      if (!sekarang) return sekarang;
+      const next = { ...sekarang, nilai };
+      hargaRef.current = next;
+      return next;
+    });
+  }
+
+  function batalHarga() {
+    lewatiBlur.current = true;
+    hargaRef.current = null;
+    setEditHarga(null);
+  }
+
+  async function simpanHarga(p: BarisProduk) {
+    if (lewatiBlur.current) {
+      lewatiBlur.current = false;
+      return;
+    }
+    const edit = hargaRef.current;
+    if (!edit || edit.produkId !== p.id || simpanKunci.current) return;
+    const angka = Math.round(Number(edit.nilai) || 0);
+    const kemasan = edit.kemasanId ? (p.kemasan ?? []).find((k) => k.id === edit.kemasanId) : null;
+    const sebelumnya = kemasan ? Math.round(Number(kemasan.harga_jual) || 0) : Math.round(Number(p.harga_jual) || 0);
+    if (angka === sebelumnya) {
+      hargaRef.current = null;
+      setEditHarga(null);
+      return;
+    }
+    simpanKunci.current = true;
+    setPesanHarga("");
+    const toko = supabase.schema("toko");
+    const satuanStok = (p.satuan as Satuan | undefined)?.nama?.toLowerCase() ?? "";
+    const kemasanDasar = (p.kemasan ?? []).filter((k) => k.satuan.toLowerCase() === satuanStok && (k.konversi == null || Number(k.konversi) === 1));
+    let errorMessage = "";
+    if (kemasan) {
+      const { error } = await toko.from("produk_kemasan").update({ harga_jual: angka }).eq("id", kemasan.id);
+      errorMessage = error?.message ?? "";
+      const dasar = kemasan.satuan.toLowerCase() === satuanStok && (kemasan.konversi == null || Number(kemasan.konversi) === 1);
+      if (!errorMessage && dasar) {
+        const { error: errorProduk } = await toko.from("produk").update({ harga_jual: angka, updated_at: new Date().toISOString() }).eq("id", p.id);
+        errorMessage = errorProduk?.message ?? "";
+      }
+    } else {
+      const { error } = await toko.from("produk").update({ harga_jual: angka, updated_at: new Date().toISOString() }).eq("id", p.id);
+      errorMessage = error?.message ?? "";
+      if (!errorMessage && kemasanDasar.length === 1) {
+        const { error: errorKemasan } = await toko.from("produk_kemasan").update({ harga_jual: angka }).eq("id", kemasanDasar[0].id);
+        errorMessage = errorKemasan?.message ?? "";
+      }
+    }
+    simpanKunci.current = false;
+    if (errorMessage) {
+      setPesanHarga(errorMessage);
+      return;
+    }
+    setProdukList((daftar) => daftar.map((item) => {
+      if (item.id !== p.id) return item;
+      const kemasanBaru = (item.kemasan ?? []).map((k) => {
+        if (kemasan && k.id === kemasan.id) return { ...k, harga_jual: angka };
+        if (!kemasan && kemasanDasar.length === 1 && k.id === kemasanDasar[0].id) return { ...k, harga_jual: angka };
+        return k;
+      });
+      const ubahUtama = !kemasan || (kemasan.satuan.toLowerCase() === satuanStok && (kemasan.konversi == null || Number(kemasan.konversi) === 1));
+      return { ...item, harga_jual: ubahUtama ? angka : item.harga_jual, kemasan: kemasanBaru };
+    }));
+    hargaRef.current = null;
+    setEditHarga(null);
+  }
+
+  function tampilHarga(p: BarisProduk, kemasan: ProdukKemasan | null, harga: number, satuanLabel: string, editorAktif: boolean) {
+    const kemasanId = kemasan?.id ?? null;
+    const aktif = editorAktif && editHarga?.produkId === p.id && editHarga.kemasanId === kemasanId;
+    if (!bolehUbah) {
+      return <span>{satuanLabel}{formatRp(harga)}</span>;
+    }
+    if (aktif) {
+      return (
+        <span className="inline-flex items-center justify-end gap-1">
+          {satuanLabel && <span>{satuanLabel}</span>}
+          <InputUang
+            autoFocus
+            value={editHarga.nilai}
+            onChange={ubahHarga}
+            onBlur={() => { void simpanHarga(p); }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                (e.currentTarget as HTMLInputElement).blur();
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                batalHarga();
+              }
+            }}
+            className="w-28 rounded border border-orange-300 bg-white px-2 py-1 text-right text-sm font-semibold text-gray-900 focus:outline-none focus:ring-2 focus:ring-orange-400"
+            aria-label={`Harga jual ${p.nama}${kemasan ? ` ${kemasan.satuan}` : ""}`}
+          />
+        </span>
+      );
+    }
+    return (
+      <button
+        type="button"
+        onClick={() => mulaiHarga(p, kemasanId, harga)}
+        className="rounded px-1 text-right font-semibold text-gray-900 hover:bg-orange-50 hover:text-orange-700"
+        title="Klik untuk ubah harga jual"
+      >
+        {satuanLabel}{formatRp(harga)}
+      </button>
+    );
   }
 
   return (
@@ -165,6 +304,10 @@ export default function ProdukPage() {
           ))}
         </select>
       </div>
+      {bolehUbah && (
+        <p className="mb-3 text-sm font-medium text-gray-700">Klik angka di kolom Harga Jual untuk mengubahnya. Enter menyimpan, Esc membatalkan.</p>
+      )}
+      {pesanHarga && <p className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm font-medium text-red-700">{pesanHarga}</p>}
 
       {loading ? (
         <div className="rounded-xl border border-gray-200 bg-white p-8 text-center text-base font-medium text-gray-800">Memuat data...</div>
@@ -199,14 +342,18 @@ export default function ProdukPage() {
                         {kemasan.map((k) => {
                           const konv = Number(k.konversi) > 0 ? Number(k.konversi) : 1;
                           return (
-                            <p key={k.id}>
-                              {k.satuan} · {lihatBeli ? `beli ${formatRp(Number(p.harga_beli) * konv)} · ` : ""}jual {formatRp(k.harga_jual)}
+                            <p key={k.id} className="flex flex-wrap items-center gap-x-1">
+                              {lihatBeli && <span>beli {formatRp(Number(p.harga_beli) * konv)} · </span>}
+                              {tampilHarga(p, k, k.harga_jual, `${k.satuan} · `, !layarMeja)}
                             </p>
                           );
                         })}
                       </div>
                     ) : (
-                      <p>{lihatBeli ? `Beli ${formatRp(p.harga_beli)} · ` : ""}jual {formatRp(p.harga_jual)}</p>
+                      <p className="flex flex-wrap items-center gap-x-1">
+                        {lihatBeli && <span>Beli {formatRp(p.harga_beli)} · </span>}
+                        {tampilHarga(p, null, p.harga_jual, "Jual ", !layarMeja)}
+                      </p>
                     )}
                   </div>
                   {p.punya_varian && (
@@ -292,12 +439,12 @@ export default function ProdukPage() {
                           <div className="space-y-0.5">
                             {kemasan.map((k) => (
                               <div key={k.id}>
-                                {k.satuan} · {formatRp(k.harga_jual)}
+                                {tampilHarga(p, k, k.harga_jual, `${k.satuan} · `, layarMeja)}
                               </div>
                             ))}
                           </div>
                         ) : (
-                          formatRp(p.harga_jual)
+                          tampilHarga(p, null, p.harga_jual, "", layarMeja)
                         )}
                       </td>
                       <td className="px-4 py-3 text-center">
