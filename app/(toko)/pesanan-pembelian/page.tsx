@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import PesananForm from "@/components/PesananForm";
 import SaringTanggal from "@/components/SaringTanggal";
 import { db } from "@/lib/api";
@@ -16,10 +16,34 @@ type Pb = {
   supplier: { nama: string } | null;
 };
 
+type CatatanPb = {
+  proses: boolean;
+  tolak: boolean;
+  alasan: string;
+  perluUbah: boolean;
+  siapAjukan: boolean;
+};
+
 function labelPersetujuan(nilai: Pb["persetujuan"]) {
   if (nilai === "diajukan") return "Menunggu acc";
   if (nilai === "disetujui") return "Disetujui";
   return "Belum diajukan";
+}
+
+function bedaStok(program: number | null, fisik: number | null) {
+  if (program == null || fisik == null) return false;
+  return Math.round(Number(program) * 100) !== Math.round(Number(fisik) * 100);
+}
+
+function statusBaris(row: Pb, catatan: Record<string, CatatanPb>) {
+  const c = catatan[row.id];
+  if (c?.proses) return { judul: labelPersetujuan(row.persetujuan), detail: "Perubahan stok masih diproses", kelas: "text-amber-800" };
+  if (c?.tolak && row.persetujuan === "belum") return { judul: "Stok ditolak", detail: c.alasan, kelas: "text-red-700" };
+  if (c?.perluUbah && row.persetujuan === "belum") return { judul: "Belum diajukan", detail: "Masih ada stok yang perlu diubah", kelas: "text-amber-800" };
+  if (c?.siapAjukan) return { judul: "Belum diajukan", detail: "Stok sudah disetujui. Segera ajukan.", kelas: "text-amber-800" };
+  if (row.persetujuan === "disetujui") return { judul: "Disetujui", detail: "Cetak tanpa harga untuk supplier", kelas: "text-green-700" };
+  if (row.persetujuan === "diajukan") return { judul: "Menunggu acc", detail: "", kelas: "font-medium text-amber-800" };
+  return { judul: "Belum diajukan", detail: "", kelas: "text-gray-500" };
 }
 
 function Dialog({
@@ -55,7 +79,9 @@ export default function PesananPembelianPage() {
   const [segar, setSegar] = useState(0);
   const [dari, setDari] = useState("");
   const [sampai, setSampai] = useState("");
-  const [ditolak, setDitolak] = useState<Record<string, string>>({});
+  const [catatan, setCatatan] = useState<Record<string, CatatanPb>>({});
+  const [pengingat, setPengingat] = useState(false);
+  const pengingatAwal = useRef(false);
 
   useEffect(() => {
     let batal = false;
@@ -80,8 +106,21 @@ export default function PesananPembelianPage() {
         setRows(daftar);
         setError("");
         const ids = daftar.map((row) => row.id);
-        const peta: Record<string, string> = {};
+        const peta: Record<string, CatatanPb> = {};
+        const pastikan = (id: string) => {
+          if (!peta[id]) peta[id] = { proses: false, tolak: false, alasan: "", perluUbah: false, siapAjukan: false };
+          return peta[id];
+        };
         if (ids.length > 0) {
+          const item = await db()
+            .from("pesanan_pembelian_item")
+            .select("pesanan_id,stok_program,stok_fisik")
+            .in("pesanan_id", ids);
+          if (!item.error) {
+            for (const baris of (item.data ?? []) as { pesanan_id: string; stok_program: number | null; stok_fisik: number | null }[]) {
+              if (bedaStok(baris.stok_program, baris.stok_fisik)) pastikan(baris.pesanan_id).perluUbah = true;
+            }
+          }
           let minta = await db()
             .from("permintaan_stok")
             .select("pesanan_id,status,alasan_tolak,created_at")
@@ -95,17 +134,30 @@ export default function PesananPembelianPage() {
               .order("created_at", { ascending: false });
             minta = ulang as unknown as typeof minta;
           }
-          if (!batal && !minta.error) {
-            const selesai = new Set<string>();
-            for (const item of (minta.data ?? []) as { pesanan_id: string; status: string; alasan_tolak?: string | null }[]) {
-              if (selesai.has(item.pesanan_id)) continue;
-              selesai.add(item.pesanan_id);
-              if (item.status === "ditolak") peta[item.pesanan_id] = (item.alasan_tolak ?? "").trim();
+          if (!minta.error) {
+            const dilihat = new Set<string>();
+            for (const permintaan of (minta.data ?? []) as { pesanan_id: string; status: string; alasan_tolak?: string | null }[]) {
+              const c = pastikan(permintaan.pesanan_id);
+              if (permintaan.status === "menunggu") c.proses = true;
+              if (permintaan.status === "disetujui") c.siapAjukan = true;
+              if (!dilihat.has(permintaan.pesanan_id)) {
+                dilihat.add(permintaan.pesanan_id);
+                if (permintaan.status === "ditolak") {
+                  c.tolak = true;
+                  c.alasan = (permintaan.alasan_tolak ?? "").trim();
+                }
+              }
             }
+          }
+          for (const row of daftar) {
+            const c = peta[row.id];
+            if (!c) continue;
+            if (c.proses) c.tolak = false;
+            c.siapAjukan = row.persetujuan === "belum" && c.siapAjukan && !c.proses && !c.tolak && !c.perluUbah;
           }
         }
         if (!batal) {
-          setDitolak(peta);
+          setCatatan(peta);
           setMemuat(false);
         }
       });
@@ -116,6 +168,15 @@ export default function PesananPembelianPage() {
   const tampil = kata
     ? rows.filter((row) => row.nomor_pb.toLowerCase().includes(kata) || (row.supplier?.nama ?? "").toLowerCase().includes(kata))
     : rows;
+  const siapAjukan = rows.filter((row) => catatan[row.id]?.siapAjukan);
+  const siapCetak = rows.filter((row) => row.persetujuan === "disetujui");
+
+  useEffect(() => {
+    if (memuat || pengingatAwal.current || tambah || ubahId) return;
+    if (siapAjukan.length === 0 && siapCetak.length === 0) return;
+    pengingatAwal.current = true;
+    setPengingat(true);
+  }, [memuat, tambah, ubahId, siapAjukan.length, siapCetak.length]);
 
   function selesai(hasil: { nomor: string; pembelianId?: string; persetujuan?: "belum" | "diajukan" | "disetujui"; dihapus?: boolean; mintaStok?: boolean }) {
     setTambah(false);
@@ -154,6 +215,11 @@ export default function PesananPembelianPage() {
       <p className="mb-4 max-w-2xl text-sm text-gray-500">
         Pesanan ke supplier. Isi stok fisik, ajukan ke kepala toko, lalu cetak setelah disetujui. Stok bertambah setelah masuk pembelian.
       </p>
+      {(siapAjukan.length > 0 || siapCetak.length > 0) && (
+        <button type="button" onClick={() => setPengingat(true)} className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900">
+          Pengingat ({siapAjukan.length + siapCetak.length})
+        </button>
+      )}
       {error && <p className="mb-3 text-sm text-red-600">{error}</p>}
       {sukses && (
         <p className="mb-3 text-sm text-green-700">
@@ -197,7 +263,9 @@ export default function PesananPembelianPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
-              {tampil.map((row) => (
+              {tampil.map((row) => {
+                const status = statusBaris(row, catatan);
+                return (
                 <tr
                   key={row.id}
                   role="button"
@@ -209,22 +277,55 @@ export default function PesananPembelianPage() {
                   <td className="px-4 py-3 font-medium text-orange-700">{row.nomor_pb}</td>
                   <td className="px-4 py-3">{row.tanggal}</td>
                   <td className="px-4 py-3">{row.supplier?.nama ?? "—"}</td>
-                  <td className={`px-4 py-3 ${row.id in ditolak ? "text-red-700" : row.persetujuan === "diajukan" ? "font-medium text-amber-800" : row.persetujuan === "disetujui" ? "text-green-700" : "text-gray-500"}`}>
-                    {row.id in ditolak ? (
-                      <div>
-                        <p className="font-medium">Stok ditolak</p>
-                        {ditolak[row.id] && <p className="mt-0.5 text-xs">{ditolak[row.id]}</p>}
-                      </div>
-                    ) : labelPersetujuan(row.persetujuan)}
+                  <td className={`px-4 py-3 ${status.kelas}`}>
+                    <p className="font-medium">{status.judul}</p>
+                    {status.detail && <p className="mt-0.5 text-xs font-normal">{status.detail}</p>}
                   </td>
                   <td className="px-4 py-3">{formatRp(Number(row.total))}</td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
       )}
 
+      {pengingat && !tambah && !ubahId && (siapAjukan.length > 0 || siapCetak.length > 0) && (
+        <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-black/40 p-4">
+          <div className="mt-16 w-full max-w-lg rounded-xl bg-white p-5 shadow-xl">
+            <div className="mb-3 flex items-start justify-between gap-3">
+              <h2 className="text-lg font-semibold text-gray-900">Pengingat pesanan</h2>
+              <button type="button" onClick={() => setPengingat(false)} className="text-sm text-gray-500">Tutup</button>
+            </div>
+            {siapAjukan.length > 0 && (
+              <div className="mb-4">
+                <p className="text-sm text-gray-700">Perubahan stok sudah disetujui. Cek pesanan ini, lalu segera ajukan ke kepala toko.</p>
+                <div className="mt-2 space-y-2">
+                  {siapAjukan.map((row) => (
+                    <button key={row.id} type="button" onClick={() => { setPengingat(false); setUbahId(row.id); }} className="flex w-full items-center justify-between rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-left text-sm">
+                      <span className="font-medium text-gray-900">{row.nomor_pb} · {row.supplier?.nama ?? "Supplier"}</span>
+                      <span className="text-orange-700">Buka</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {siapCetak.length > 0 && (
+              <div>
+                <p className="text-sm text-gray-700">Pengajuan sudah disetujui. Cetak tanpa harga, lalu kirim ke supplier. Stok bertambah setelah masuk pembelian.</p>
+                <div className="mt-2 space-y-2">
+                  {siapCetak.map((row) => (
+                    <button key={row.id} type="button" onClick={() => { setPengingat(false); setUbahId(row.id); }} className="flex w-full items-center justify-between rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-left text-sm">
+                      <span className="font-medium text-gray-900">{row.nomor_pb} · {row.supplier?.nama ?? "Supplier"}</span>
+                      <span className="text-green-700">Cetak</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
       {tambah && (
         <Dialog judul="Pesanan pembelian baru" onTutup={() => setTambah(false)}>
           <PesananForm beli onBatal={() => setTambah(false)} onTersimpan={selesai} />
@@ -237,7 +338,7 @@ export default function PesananPembelianPage() {
       )}
       </div>
       {!memuat && !tambah && !ubahId && tampil.length > 0 && (
-        <RekapDaftar rows={tampil} dari={dari} sampai={sampai} cari={kata} ditolak={ditolak} />
+        <RekapDaftar rows={tampil} dari={dari} sampai={sampai} cari={kata} catatan={catatan} />
       )}
     </div>
   );
@@ -255,13 +356,13 @@ function RekapDaftar({
   dari,
   sampai,
   cari,
-  ditolak,
+  catatan,
 }: {
   rows: Pb[];
   dari: string;
   sampai: string;
   cari: string;
-  ditolak: Record<string, string>;
+  catatan: Record<string, CatatanPb>;
 }) {
   const total = rows.reduce((sum, row) => sum + Number(row.total), 0);
   return (
@@ -290,7 +391,7 @@ function RekapDaftar({
               <td className="py-1 pr-3">{row.tanggal}</td>
               <td className="py-1 pr-3">{row.supplier?.nama ?? "—"}</td>
               <td className="py-1 pr-3">
-                {row.id in ditolak ? `Stok ditolak${ditolak[row.id] ? ` — ${ditolak[row.id]}` : ""}` : labelPersetujuan(row.persetujuan)}
+                {statusBaris(row, catatan).judul}{statusBaris(row, catatan).detail ? ` — ${statusBaris(row, catatan).detail}` : ""}
               </td>
               <td className="py-1 text-right">{formatRp(Number(row.total))}</td>
             </tr>
