@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Merek } from "@/components/Merek";
+import { PengingatKeputusan } from "@/components/PengingatKeputusan";
 import { AuthProvider, adalahPeranUji, boleh, tujuanAwal, useAuth } from "@/lib/auth";
 import { labelPeran, menuToko } from "@/lib/menu";
 
@@ -147,6 +148,7 @@ function Shell({ children }: { children: React.ReactNode }) {
             Database belum siap. Menu bisa dilihat, transaksi tersimpan setelah SQL skema toko dijalankan.
           </p>
         )}
+        <PengingatKeputusan />
         <main className="flex-1 overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))] md:p-6">{children}</main>
       </div>
     </div>
