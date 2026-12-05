@@ -94,20 +94,25 @@ export default function KartuStok({ barang, bolehCatat = false, onTutup, onMasuk
       urut: "",
       jenis: "awal",
       nomor: "",
-      keterangan: dari || sampai ? "Saldo awal periode" : "Saldo awal",
-      masuk: 0,
-      keluar: 0,
+      keterangan: dari || sampai
+        ? "Saldo awal periode"
+        : "Saldo awal (termasuk histori beli belum diimpor)",
+      masuk: sisa > 0 ? sisa : 0,
+      keluar: sisa < 0 ? Math.round((-sisa) * 1e6) / 1e6 : 0,
       sisa,
     }];
     for (const row of dalamPeriode) {
       sisa = Math.round((sisa + row.masuk - row.keluar) * 1e6) / 1e6;
       if (cocokArah(row)) hasil.push({ ...row, sisa });
     }
-    return { tampil: hasil, sisaAkhir: sisa };
+    // Filter Masuk/Keluar: tampilkan juga baris saldo awal bila qty-nya cocok arah.
+    const tampilAwal = cocokArah(hasil[0]) || arah === "semua" ? hasil : hasil.slice(1);
+    return { tampil: tampilAwal, sisaAkhir: sisa };
   }, [baris, mutasiSemua, dari, sampai, arah, barang.stok]);
 
-  const totalMasuk = tampil.reduce((s, row) => s + (row.jenis === "awal" ? 0 : row.masuk), 0);
-  const totalKeluar = tampil.reduce((s, row) => s + (row.jenis === "awal" ? 0 : row.keluar), 0);
+  const totalMasuk = tampil.reduce((s, row) => s + row.masuk, 0);
+  const totalKeluar = tampil.reduce((s, row) => s + row.keluar, 0);
+  const kartuKosong = tampil.length === 0 || tampil.every((row) => row.masuk === 0 && row.keluar === 0);
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-3 sm:items-center sm:p-4">
@@ -183,7 +188,7 @@ export default function KartuStok({ barang, bolehCatat = false, onTutup, onMasuk
           )}
           <p className="text-xs text-gray-500">
             Mutasi dari penjualan, pembelian, retur, dan penyesuaian yang sudah ada di Toko Bekon.
-            Histori beli lama yang belum diimpor ikut di saldo awal. Pakai filter <span className="font-medium text-gray-700">Masuk saja</span> untuk melihat pembelian/penyesuaian masuk.
+            Berlaku untuk semua bahan. Histori beli lama yang belum diimpor muncul di baris saldo awal (dihitung sebagai masuk). Chip Pembelian hanya menghitung nota beli yang sudah tercatat di Toko Bekon. Pakai filter <span className="font-medium text-gray-700">Masuk saja</span> untuk melihat saldo awal, pembelian, dan penyesuaian masuk.
           </p>
         </div>
 
@@ -191,7 +196,7 @@ export default function KartuStok({ barang, bolehCatat = false, onTutup, onMasuk
           {error && <p className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
           {memuat ? (
             <p className="text-sm text-gray-500">Memuat kartu stok...</p>
-          ) : tampil.length <= 1 ? (
+          ) : kartuKosong ? (
             <p className="text-sm text-gray-500">
               {mutasiSemua.length === 0
                 ? "Belum ada mutasi untuk barang ini."
@@ -229,7 +234,7 @@ export default function KartuStok({ barang, bolehCatat = false, onTutup, onMasuk
                 </tbody>
                 <tfoot>
                   <tr className="border-t border-gray-200 bg-gray-50 font-medium text-gray-900">
-                    <td className="px-3 py-2" colSpan={2}>Total mutasi</td>
+                    <td className="px-3 py-2" colSpan={2}>Total (termasuk saldo awal)</td>
                     <td className="px-3 py-2 text-right tabular-nums text-green-700">{formatJumlah(totalMasuk)}</td>
                     <td className="px-3 py-2 text-right tabular-nums text-red-700">{formatJumlah(totalKeluar)}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{formatJumlah(sisaAkhir)}</td>
