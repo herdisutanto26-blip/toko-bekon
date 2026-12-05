@@ -4,7 +4,9 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { LembarCetak } from "@/components/Cetak";
 import InputUang from "@/components/InputUang";
+import KartuStok from "@/components/KartuStok";
 import { db, hashPin, rpc, semua } from "@/lib/api";
+import { formatFrekuensi, muatFrekuensiKeluar, type FrekuensiKeluar } from "@/lib/frekuensi-keluar";
 import { kompresFoto, urlFoto, type FotoLampiran } from "@/lib/foto";
 import { formatRp, pesanError, todayIso } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
@@ -447,6 +449,9 @@ export default function PesananForm({
   const [mintaAlasanKembali, setMintaAlasanKembali] = useState(false);
   const [teksAlasanKembali, setTeksAlasanKembali] = useState("");
   const [errorAlasanKembali, setErrorAlasanKembali] = useState("");
+  const [frekuensi, setFrekuensi] = useState<Record<string, FrekuensiKeluar>>({});
+  const [memuatFrekuensi, setMemuatFrekuensi] = useState(false);
+  const [kartuProdukId, setKartuProdukId] = useState<string | null>(null);
 
   useEffect(() => {
     const selesai = () => { delete document.body.dataset.cetak; };
@@ -631,6 +636,33 @@ export default function PesananForm({
 
   const kepala = user?.peran === "admin";
   const terkunci = beli && persetujuan !== "belum" && !kepala;
+  const lihatFrekuensi = beli && kepala;
+
+  const idProdukFrekuensi = useMemo(() => {
+    if (!lihatFrekuensi) return "";
+    return [...new Set(baris.map((b) => b.produk_id).filter(Boolean))].sort().join(",");
+  }, [lihatFrekuensi, baris]);
+
+  useEffect(() => {
+    if (!lihatFrekuensi || !idProdukFrekuensi) {
+      setFrekuensi({});
+      setMemuatFrekuensi(false);
+      return;
+    }
+    let batal = false;
+    setMemuatFrekuensi(true);
+    muatFrekuensiKeluar(idProdukFrekuensi.split(","))
+      .then((data) => {
+        if (!batal) setFrekuensi(data);
+      })
+      .catch(() => {
+        if (!batal) setFrekuensi({});
+      })
+      .finally(() => {
+        if (!batal) setMemuatFrekuensi(false);
+      });
+    return () => { batal = true; };
+  }, [lihatFrekuensi, idProdukFrekuensi]);
   const bolehSupplier = beli && !terkunci && !user?.latihan;
 
   function bukaTambahSupplier(namaAwal = "") {
@@ -776,6 +808,37 @@ export default function PesananForm({
     if (!item) return b.stokProgram === "" ? null : Number(b.stokProgram);
     const konv = Number(b.konversi) > 0 ? Number(b.konversi) : 1;
     return Number(item.stok) / konv;
+  }
+
+  function qtyDalamSatuanBaris(qtyDasar: number, b: Baris) {
+    const konv = Number(b.konversi) > 0 ? Number(b.konversi) : 1;
+    return Math.round((qtyDasar / konv) * 1e6) / 1e6;
+  }
+
+  function ringkasFrekuensi(b: Baris) {
+    const data = frekuensi[b.produk_id];
+    if (!data) return null;
+    const satuan = b.satuan || "unit";
+    const q30 = qtyDalamSatuanBaris(data.qty30, b);
+    const q90 = qtyDalamSatuanBaris(data.qty90, b);
+    const perMinggu = Math.round((q30 / 4.2857) * 100) / 100;
+    const stokFisik = b.stokFisik.trim() === "" ? null : Number(b.stokFisik.replace(",", "."));
+    const stokProgram = nilaiStokProgram(b);
+    const stokSekarang =
+      stokFisik != null && Number.isFinite(stokFisik)
+        ? stokFisik
+        : stokProgram != null && Number.isFinite(stokProgram)
+          ? stokProgram
+          : 0;
+    const targetMinggu = 6;
+    const mingguSisa = perMinggu > 0 ? Math.round((stokSekarang / perMinggu) * 10) / 10 : null;
+    const targetStok = perMinggu * targetMinggu;
+    const saranBeli =
+      perMinggu <= 0
+        ? null
+        : Math.max(0, Math.ceil((targetStok - stokSekarang) * 100) / 100);
+    const qtyPb = Number(String(b.qty).replace(",", "."));
+    return { data, satuan, q30, q90, perMinggu, stokSekarang, mingguSisa, targetMinggu, saranBeli, qtyPb };
   }
 
   function itemSiap() {
@@ -1489,8 +1552,72 @@ export default function PesananForm({
                 const beda = stokProgram != null && b.stokFisik.trim() !== "" && !samaStok(stokProgram, Number(b.stokFisik.replace(",", ".")));
                 const tunggu = menungguProduk.includes(b.produk_id);
                 const bukti = fotoBaris(b.produk_id);
+                const keluar = lihatFrekuensi ? ringkasFrekuensi(b) : null;
+                const itemKartu = produk.find((p) => p.id === b.produk_id);
                 return (
                   <>
+                  {lihatFrekuensi && (
+                    <div className="col-span-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 sm:col-span-6">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-medium text-sky-950">Tingkat keluar (dari penjualan)</p>
+                          {memuatFrekuensi && !keluar ? (
+                            <p className="mt-1 text-xs text-sky-800">Menghitung frekuensi...</p>
+                          ) : keluar ? (
+                            <div className="mt-1 space-y-1 text-xs text-sky-900">
+                              <p>
+                                30 hari: <span className="font-semibold">{formatFrekuensi(keluar.q30, keluar.satuan)}</span>
+                                {" · "}{keluar.data.nota30} nota
+                                {" · "}≈ {formatFrekuensi(keluar.perMinggu, keluar.satuan)}/minggu
+                                <br />
+                                90 hari: <span className="font-semibold">{formatFrekuensi(keluar.q90, keluar.satuan)}</span>
+                                {" · "}{keluar.data.nota90} nota
+                                {keluar.data.terakhir ? ` · terakhir ${keluar.data.terakhir}` : " · belum ada penjualan 90 hari"}
+                              </p>
+                              <p className="rounded-md bg-white/70 px-2 py-1.5 text-sky-950">
+                                {keluar.saranBeli == null ? (
+                                  <>Saran beli: belum bisa dihitung (tidak ada penjualan 30 hari).</>
+                                ) : (
+                                  <>
+                                    Stok sekarang {formatFrekuensi(keluar.stokSekarang, keluar.satuan)}
+                                    {keluar.mingguSisa != null ? ` · ≈ ${teksAngka(keluar.mingguSisa)} minggu` : ""}
+                                    {" · "}target buffer {keluar.targetMinggu} minggu
+                                    <br />
+                                    <span className="font-semibold">
+                                      Saran beli: {formatFrekuensi(keluar.saranBeli, keluar.satuan)}
+                                    </span>
+                                    {Number.isFinite(keluar.qtyPb) && keluar.qtyPb > 0 && (
+                                      <>
+                                        {" · "}qty PB {formatFrekuensi(keluar.qtyPb, keluar.satuan)}
+                                        {keluar.saranBeli === 0
+                                          ? " (stok masih cukup)"
+                                          : keluar.qtyPb > keluar.saranBeli * 1.25
+                                            ? " (lebih tinggi dari saran)"
+                                            : keluar.qtyPb < keluar.saranBeli * 0.75
+                                              ? " (lebih rendah dari saran)"
+                                              : " (mendekati saran)"}
+                                      </>
+                                    )}
+                                  </>
+                                )}
+                              </p>
+                            </div>
+                          ) : (
+                            <p className="mt-1 text-xs text-sky-800">Belum ada penjualan 90 hari terakhir.</p>
+                          )}
+                        </div>
+                        {itemKartu && (
+                          <button
+                            type="button"
+                            onClick={() => setKartuProdukId(b.produk_id)}
+                            className="rounded-md border border-sky-300 bg-white px-2.5 py-1 text-xs font-medium text-sky-900 hover:bg-sky-100"
+                          >
+                            Lihat kartu stok
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
                   <div className="col-span-2 rounded-lg bg-gray-50 px-3 py-2 sm:col-span-6">
                     <p className="mb-2 text-xs font-medium text-gray-700">Foto bukti stok</p>
                     {!tunggu && b.produk_id in tolakProduk && (
@@ -1878,6 +2005,22 @@ export default function PesananForm({
         </div>,
         document.body
       )}
+      {kartuProdukId && (() => {
+        const item = produk.find((p) => p.id === kartuProdukId);
+        if (!item) return null;
+        return (
+          <KartuStok
+            barang={{
+              id: item.id,
+              nama: item.nama,
+              kode_sku: item.kode_sku,
+              stok: Number(item.stok),
+              satuan: item.satuan?.nama || undefined,
+            }}
+            onTutup={() => setKartuProdukId(null)}
+          />
+        );
+      })()}
       {bolehCetak && (
         <LembarPesanan
           beli={beli}
