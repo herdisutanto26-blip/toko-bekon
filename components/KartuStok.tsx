@@ -1,0 +1,185 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import { muatKartuStok, type BarisKartuStok } from "@/lib/kartu-stok";
+import { pesanError } from "@/lib/format";
+
+type Barang = {
+  id: string;
+  nama: string;
+  kode_sku: string | null;
+  stok: number;
+  satuan?: string;
+};
+
+type Props = {
+  barang: Barang;
+  bolehCatat?: boolean;
+  onTutup: () => void;
+  onMasuk?: () => void;
+  onKeluar?: () => void;
+};
+
+function formatJumlah(n: number) {
+  if (!Number.isFinite(n)) return "0";
+  return n.toLocaleString("id-ID", { maximumFractionDigits: 3 });
+}
+
+export default function KartuStok({ barang, bolehCatat = false, onTutup, onMasuk, onKeluar }: Props) {
+  const [baris, setBaris] = useState<BarisKartuStok[]>([]);
+  const [memuat, setMemuat] = useState(true);
+  const [error, setError] = useState("");
+  const [dari, setDari] = useState("");
+  const [sampai, setSampai] = useState("");
+
+  useEffect(() => {
+    let batal = false;
+    setMemuat(true);
+    setError("");
+    muatKartuStok(barang.id, Number(barang.stok))
+      .then((data) => {
+        if (!batal) setBaris(data);
+      })
+      .catch((err: unknown) => {
+        if (!batal) setError(err instanceof Error ? pesanError(err.message) : "Gagal memuat kartu stok");
+      })
+      .finally(() => {
+        if (!batal) setMemuat(false);
+      });
+    return () => { batal = true; };
+  }, [barang.id, barang.stok]);
+
+  const tampil = useMemo(() => {
+    const mutasi = baris.filter((row) => row.jenis !== "awal");
+    const saring = mutasi.filter((row) => {
+      if (dari && row.tanggal < dari) return false;
+      if (sampai && row.tanggal > sampai) return false;
+      return true;
+    });
+    if (!dari && !sampai) return baris;
+
+    const sebelum = mutasi.filter((row) => dari && row.tanggal < dari);
+    let sisa = baris[0]?.sisa ?? 0;
+    for (const row of sebelum) sisa = Math.round((sisa + row.masuk - row.keluar) * 1e6) / 1e6;
+    const awalTanggal = saring[0]?.tanggal ?? dari ?? baris[0]?.tanggal ?? "";
+    const hasil: BarisKartuStok[] = [{
+      kunci: "awal-saring",
+      tanggal: awalTanggal,
+      urut: "",
+      jenis: "awal",
+      nomor: "",
+      keterangan: "Saldo awal periode",
+      masuk: 0,
+      keluar: 0,
+      sisa,
+    }];
+    for (const row of saring) {
+      sisa = Math.round((sisa + row.masuk - row.keluar) * 1e6) / 1e6;
+      hasil.push({ ...row, sisa });
+    }
+    return hasil;
+  }, [baris, dari, sampai]);
+
+  const totalMasuk = tampil.reduce((s, row) => s + (row.jenis === "awal" ? 0 : row.masuk), 0);
+  const totalKeluar = tampil.reduce((s, row) => s + (row.jenis === "awal" ? 0 : row.keluar), 0);
+  const sisaAkhir = tampil.length > 0 ? tampil[tampil.length - 1].sisa : Number(barang.stok);
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-3 sm:items-center sm:p-4">
+      <div className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
+        <div className="flex items-start justify-between gap-3 border-b border-gray-200 px-5 py-4">
+          <div>
+            <h2 className="font-semibold text-gray-900">Kartu stok</h2>
+            <p className="mt-1 text-sm text-gray-800">{barang.nama}</p>
+            <p className="text-xs text-gray-500">
+              {barang.kode_sku ?? "Tanpa SKU"}
+              {barang.satuan ? ` · ${barang.satuan}` : ""}
+              {" · "}stok sekarang {formatJumlah(Number(barang.stok))}
+            </p>
+          </div>
+          <button type="button" onClick={onTutup} className="inline-flex h-10 w-10 items-center justify-center text-2xl leading-none text-gray-900" aria-label="Tutup">×</button>
+        </div>
+
+        <div className="space-y-3 border-b border-gray-100 px-5 py-3">
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="text-sm text-gray-600">
+              Dari
+              <input type="date" value={dari} onChange={(e) => setDari(e.target.value)} className="mt-1 block rounded-lg border border-gray-300 px-3 py-2 text-sm" />
+            </label>
+            <label className="text-sm text-gray-600">
+              Sampai
+              <input type="date" value={sampai} onChange={(e) => setSampai(e.target.value)} className="mt-1 block rounded-lg border border-gray-300 px-3 py-2 text-sm" />
+            </label>
+            {(dari || sampai) && (
+              <button type="button" onClick={() => { setDari(""); setSampai(""); }} className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700">
+                Semua tanggal
+              </button>
+            )}
+            {bolehCatat && (
+              <div className="ml-auto flex gap-2">
+                {onMasuk && (
+                  <button type="button" onClick={onMasuk} className="rounded-lg bg-orange-600 px-3 py-2 text-sm font-medium text-white">
+                    Item masuk
+                  </button>
+                )}
+                {onKeluar && (
+                  <button type="button" onClick={onKeluar} className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-900">
+                    Item keluar
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+          <p className="text-xs text-gray-500">
+            Histori dari penjualan, pembelian, retur, dan penyesuaian di Toko Bekon. Saldo awal dihitung supaya sisa akhir sama dengan stok sekarang.
+          </p>
+        </div>
+
+        <div className="overflow-y-auto px-5 py-4">
+          {error && <p className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+          {memuat ? (
+            <p className="text-sm text-gray-500">Memuat kartu stok...</p>
+          ) : tampil.length <= 1 ? (
+            <p className="text-sm text-gray-500">Belum ada mutasi untuk barang ini.</p>
+          ) : (
+            <div className="overflow-x-auto rounded-xl border border-gray-200">
+              <table className="w-full min-w-[40rem] text-sm">
+                <thead className="bg-gray-50 text-left text-xs uppercase tracking-wider text-gray-500">
+                  <tr>
+                    <th className="px-3 py-2">Tanggal</th>
+                    <th className="px-3 py-2">Keterangan</th>
+                    <th className="px-3 py-2 text-right">Masuk</th>
+                    <th className="px-3 py-2 text-right">Keluar</th>
+                    <th className="px-3 py-2 text-right">Sisa</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {tampil.map((row) => (
+                    <tr key={row.kunci} className={`border-t border-gray-100 ${row.jenis === "awal" ? "bg-amber-50/60" : ""}`}>
+                      <td className="px-3 py-2 whitespace-nowrap text-gray-700">{row.tanggal}</td>
+                      <td className="px-3 py-2 text-gray-900">
+                        <span className="font-medium">{row.keterangan}</span>
+                        {row.nomor && <span className="mt-0.5 block text-xs text-gray-500">{row.nomor}</span>}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums text-green-700">{row.masuk ? formatJumlah(row.masuk) : ""}</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-red-700">{row.keluar ? formatJumlah(row.keluar) : ""}</td>
+                      <td className="px-3 py-2 text-right tabular-nums font-medium text-gray-900">{formatJumlah(row.sisa)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr className="border-t border-gray-200 bg-gray-50 font-medium text-gray-900">
+                    <td className="px-3 py-2" colSpan={2}>Total mutasi</td>
+                    <td className="px-3 py-2 text-right tabular-nums text-green-700">{formatJumlah(totalMasuk)}</td>
+                    <td className="px-3 py-2 text-right tabular-nums text-red-700">{formatJumlah(totalKeluar)}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{formatJumlah(sisaAkhir)}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

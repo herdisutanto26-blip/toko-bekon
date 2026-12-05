@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import KartuStok from "@/components/KartuStok";
 import { db, rpc, semua } from "@/lib/api";
 import { muatSusulanBuku, nilaiStokAwal, persediaanBuku } from "@/lib/akuntansi";
 import { bolehLihatHargaBeli, useAuth } from "@/lib/auth";
@@ -185,6 +186,7 @@ export default function PersediaanPage() {
   const [baris, setBaris] = useState<BarisForm[]>([barisKosong()]);
   const [menyimpan, setMenyimpan] = useState(false);
   const [pilihan, setPilihan] = useState<Barang | null>(null);
+  const [kartu, setKartu] = useState<Barang | null>(null);
   const [arah, setArah] = useState<Jenis>("masuk");
   const [satuanPopup, setSatuanPopup] = useState("");
   const [qtyPopup, setQtyPopup] = useState("");
@@ -505,8 +507,8 @@ export default function PersediaanPage() {
           <h1 className="text-2xl font-bold text-gray-800">Persediaan</h1>
           <p className="mt-1 max-w-2xl text-sm text-gray-600">
             {bolehCatat
-              ? `Stok gudang dan penyesuaian cek fisik. Klik nama barang untuk menyesuaikan stok barang itu. Barang yang punya lebih dari satu satuan, misalnya sak dan kg, menampilkan semuanya. Klik satuannya untuk memakai satuan itu. Item masuk menambah stok, item keluar mengurangi stok.${lihatBeli ? " Nilai persediaan di halaman ini sama dengan baris Persediaan di Neraca." : ""}`
-              : "Stok gudang. Barang yang punya lebih dari satu satuan, misalnya sak dan kg, menampilkan semuanya."}
+              ? `Stok gudang dan histori mutasi. Klik nama barang untuk membuka kartu stok. Klik satuan untuk menyesuaikan stok dengan satuan itu. Item masuk menambah stok, item keluar mengurangi stok.${lihatBeli ? " Nilai persediaan di halaman ini sama dengan baris Persediaan di Neraca." : ""}`
+              : "Stok gudang dan histori mutasi. Klik nama barang untuk membuka kartu stok. Barang yang punya lebih dari satu satuan menampilkan semuanya."}
           </p>
         </div>
         {bolehCatat && (
@@ -793,13 +795,9 @@ export default function PersediaanPage() {
                   <tr key={item.id} className="border-t border-gray-100">
                     <td className="px-4 py-3 text-gray-700">{item.kode_sku ?? "-"}</td>
                     <td className="px-4 py-3 font-medium text-gray-900">
-                      {bolehCatat ? (
-                        <button type="button" onClick={() => bukaBarang(item)} className="text-left text-merek-biru-tua hover:underline">
-                          {item.nama}
-                        </button>
-                      ) : (
-                        item.nama
-                      )}
+                      <button type="button" onClick={() => setKartu(item)} className="text-left text-merek-biru-tua hover:underline">
+                        {item.nama}
+                      </button>
                     </td>
                     <td className="px-4 py-3 text-gray-700">
                       {banyak ? (
@@ -917,6 +915,31 @@ export default function PersediaanPage() {
             );
           })}
         </div>
+      )}
+      {kartu && (
+        <KartuStok
+          barang={{
+            id: kartu.id,
+            nama: kartu.nama,
+            kode_sku: kartu.kode_sku,
+            stok: Number(kartu.stok),
+            satuan: satuanDasar(kartu).satuan || namaSatuan(kartu.satuan) || undefined,
+          }}
+          bolehCatat={bolehCatat}
+          onTutup={() => setKartu(null)}
+          onMasuk={() => {
+            const target = kartu;
+            setKartu(null);
+            bukaBarang(target);
+            setArah("masuk");
+          }}
+          onKeluar={() => {
+            const target = kartu;
+            setKartu(null);
+            bukaBarang(target);
+            setArah("keluar");
+          }}
+        />
       )}
       {bolehCatat && pilihan && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4" onClick={() => setPilihan(null)}>
