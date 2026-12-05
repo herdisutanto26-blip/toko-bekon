@@ -25,12 +25,15 @@ function formatJumlah(n: number) {
   return n.toLocaleString("id-ID", { maximumFractionDigits: 3 });
 }
 
+type ArahFilter = "semua" | "masuk" | "keluar";
+
 export default function KartuStok({ barang, bolehCatat = false, onTutup, onMasuk, onKeluar }: Props) {
   const [baris, setBaris] = useState<BarisKartuStok[]>([]);
   const [memuat, setMemuat] = useState(true);
   const [error, setError] = useState("");
   const [dari, setDari] = useState("");
   const [sampai, setSampai] = useState("");
+  const [arah, setArah] = useState<ArahFilter>("semua");
 
   useEffect(() => {
     let batal = false;
@@ -49,40 +52,62 @@ export default function KartuStok({ barang, bolehCatat = false, onTutup, onMasuk
     return () => { batal = true; };
   }, [barang.id, barang.stok]);
 
-  const tampil = useMemo(() => {
-    const mutasi = baris.filter((row) => row.jenis !== "awal");
-    const saring = mutasi.filter((row) => {
+  const mutasiSemua = useMemo(() => baris.filter((row) => row.jenis !== "awal"), [baris]);
+
+  const ringkas = useMemo(() => {
+    const hitung = { jual: 0, beli: 0, retur: 0, penyesuaian: 0 };
+    for (const row of mutasiSemua) {
+      if (row.jenis === "jual") hitung.jual += 1;
+      else if (row.jenis === "beli") hitung.beli += 1;
+      else if (row.jenis === "retur_jual" || row.jenis === "retur_beli") hitung.retur += 1;
+      else if (row.jenis === "masuk" || row.jenis === "keluar") hitung.penyesuaian += 1;
+    }
+    return hitung;
+  }, [mutasiSemua]);
+
+  const { tampil, sisaAkhir } = useMemo(() => {
+    const cocokArah = (row: BarisKartuStok) => {
+      if (arah === "masuk") return row.masuk > 0;
+      if (arah === "keluar") return row.keluar > 0;
+      return true;
+    };
+    if (!dari && !sampai && arah === "semua") {
+      return {
+        tampil: baris,
+        sisaAkhir: baris.length > 0 ? baris[baris.length - 1].sisa : Number(barang.stok),
+      };
+    }
+
+    const sebelum = mutasiSemua.filter((row) => dari && row.tanggal < dari);
+    let sisa = baris[0]?.sisa ?? 0;
+    for (const row of sebelum) sisa = Math.round((sisa + row.masuk - row.keluar) * 1e6) / 1e6;
+
+    const dalamPeriode = mutasiSemua.filter((row) => {
       if (dari && row.tanggal < dari) return false;
       if (sampai && row.tanggal > sampai) return false;
       return true;
     });
-    if (!dari && !sampai) return baris;
-
-    const sebelum = mutasi.filter((row) => dari && row.tanggal < dari);
-    let sisa = baris[0]?.sisa ?? 0;
-    for (const row of sebelum) sisa = Math.round((sisa + row.masuk - row.keluar) * 1e6) / 1e6;
-    const awalTanggal = saring[0]?.tanggal ?? dari ?? baris[0]?.tanggal ?? "";
+    const awalTanggal = dalamPeriode.find(cocokArah)?.tanggal ?? dalamPeriode[0]?.tanggal ?? dari ?? baris[0]?.tanggal ?? "";
     const hasil: BarisKartuStok[] = [{
       kunci: "awal-saring",
       tanggal: awalTanggal,
       urut: "",
       jenis: "awal",
       nomor: "",
-      keterangan: "Saldo awal periode",
+      keterangan: dari || sampai ? "Saldo awal periode" : "Saldo awal",
       masuk: 0,
       keluar: 0,
       sisa,
     }];
-    for (const row of saring) {
+    for (const row of dalamPeriode) {
       sisa = Math.round((sisa + row.masuk - row.keluar) * 1e6) / 1e6;
-      hasil.push({ ...row, sisa });
+      if (cocokArah(row)) hasil.push({ ...row, sisa });
     }
-    return hasil;
-  }, [baris, dari, sampai]);
+    return { tampil: hasil, sisaAkhir: sisa };
+  }, [baris, mutasiSemua, dari, sampai, arah, barang.stok]);
 
   const totalMasuk = tampil.reduce((s, row) => s + (row.jenis === "awal" ? 0 : row.masuk), 0);
   const totalKeluar = tampil.reduce((s, row) => s + (row.jenis === "awal" ? 0 : row.keluar), 0);
-  const sisaAkhir = tampil.length > 0 ? tampil[tampil.length - 1].sisa : Number(barang.stok);
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-3 sm:items-center sm:p-4">
@@ -130,8 +155,35 @@ export default function KartuStok({ barang, bolehCatat = false, onTutup, onMasuk
               </div>
             )}
           </div>
+          {!memuat && !error && mutasiSemua.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 text-xs text-gray-600">
+              <span className="rounded-md bg-gray-100 px-2 py-1">Penjualan {ringkas.jual.toLocaleString("id-ID")}</span>
+              <span className="rounded-md bg-green-50 px-2 py-1 text-green-800">Pembelian {ringkas.beli.toLocaleString("id-ID")}</span>
+              <span className="rounded-md bg-gray-100 px-2 py-1">Retur {ringkas.retur.toLocaleString("id-ID")}</span>
+              <span className="rounded-md bg-gray-100 px-2 py-1">Penyesuaian {ringkas.penyesuaian.toLocaleString("id-ID")}</span>
+              <div className="ml-auto flex gap-1">
+                {([
+                  ["semua", "Semua"],
+                  ["masuk", "Masuk saja"],
+                  ["keluar", "Keluar saja"],
+                ] as const).map(([nilai, label]) => (
+                  <button
+                    key={nilai}
+                    type="button"
+                    onClick={() => setArah(nilai)}
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium ${
+                      arah === nilai ? "bg-merek-biru-tua text-white" : "border border-gray-300 bg-white text-gray-700"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           <p className="text-xs text-gray-500">
-            Histori dari penjualan, pembelian, retur, dan penyesuaian di Toko Bekon. Saldo awal dihitung supaya sisa akhir sama dengan stok sekarang.
+            Mutasi dari penjualan, pembelian, retur, dan penyesuaian yang sudah ada di Toko Bekon.
+            Histori beli lama yang belum diimpor ikut di saldo awal. Pakai filter <span className="font-medium text-gray-700">Masuk saja</span> untuk melihat pembelian/penyesuaian masuk.
           </p>
         </div>
 
@@ -140,7 +192,15 @@ export default function KartuStok({ barang, bolehCatat = false, onTutup, onMasuk
           {memuat ? (
             <p className="text-sm text-gray-500">Memuat kartu stok...</p>
           ) : tampil.length <= 1 ? (
-            <p className="text-sm text-gray-500">Belum ada mutasi untuk barang ini.</p>
+            <p className="text-sm text-gray-500">
+              {mutasiSemua.length === 0
+                ? "Belum ada mutasi untuk barang ini."
+                : arah === "masuk"
+                  ? "Tidak ada mutasi masuk pada filter ini."
+                  : arah === "keluar"
+                    ? "Tidak ada mutasi keluar pada filter ini."
+                    : "Tidak ada mutasi pada rentang tanggal ini."}
+            </p>
           ) : (
             <div className="overflow-x-auto rounded-xl border border-gray-200">
               <table className="w-full min-w-[40rem] text-sm">
