@@ -214,15 +214,17 @@ export async function muatKartuStok(produkId: string, stokSekarang: number): Pro
   let sisa = Math.round((angka(stokSekarang) - net) * 1e6) / 1e6;
   const awalTanggal = mentah[0]?.tanggal ?? new Date().toISOString().slice(0, 10);
 
-  // Saldo awal = stok yang sudah ada sebelum mutasi tercatat (sering dari beli lama belum diimpor).
-  // Ditulis di kolom masuk/keluar supaya total Masuk tidak 0 padahal stok jelas pernah masuk.
+  // Saldo awal = selisih stok sekarang vs mutasi tercatat (beli/jual/retur/penyesuaian).
+  // Positif: stok yang sudah ada sebelum nota (atau histori belum lengkap). Negatif: rekonsiliasi.
   const hasil: BarisKartuStok[] = [{
     kunci: "awal",
     tanggal: awalTanggal,
     urut: "",
     jenis: "awal",
     nomor: "",
-    keterangan: "Saldo awal (termasuk histori beli belum diimpor)",
+    keterangan: sisa < 0
+      ? "Rekonsiliasi (mutasi tercatat lebih besar dari stok sekarang)"
+      : "Saldo awal (stok sebelum / di luar mutasi tercatat)",
     masuk: sisa > 0 ? sisa : 0,
     keluar: sisa < 0 ? Math.round((-sisa) * 1e6) / 1e6 : 0,
     sisa,

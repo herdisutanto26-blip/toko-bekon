@@ -96,7 +96,9 @@ export default function KartuStok({ barang, bolehCatat = false, onTutup, onMasuk
       nomor: "",
       keterangan: dari || sampai
         ? "Saldo awal periode"
-        : "Saldo awal (termasuk histori beli belum diimpor)",
+        : sisa < 0
+          ? "Rekonsiliasi (mutasi tercatat lebih besar dari stok sekarang)"
+          : "Saldo awal (stok sebelum / di luar mutasi tercatat)",
       masuk: sisa > 0 ? sisa : 0,
       keluar: sisa < 0 ? Math.round((-sisa) * 1e6) / 1e6 : 0,
       sisa,
@@ -188,7 +190,7 @@ export default function KartuStok({ barang, bolehCatat = false, onTutup, onMasuk
           )}
           <p className="text-xs text-gray-500">
             Mutasi dari penjualan, pembelian, retur, dan penyesuaian yang sudah ada di Toko Bekon.
-            Berlaku untuk semua bahan. Histori beli lama yang belum diimpor muncul di baris saldo awal (dihitung sebagai masuk). Chip Pembelian hanya menghitung nota beli yang sudah tercatat di Toko Bekon. Pakai filter <span className="font-medium text-gray-700">Masuk saja</span> untuk melihat saldo awal, pembelian, dan penyesuaian masuk.
+            Berlaku untuk semua bahan. Nota beli iPOS sudah diimpor (tanpa mengubah stok). Chip Pembelian = jumlah baris beli. Saldo awal/rekonsiliasi menutup selisih ke stok sekarang. Pakai filter <span className="font-medium text-gray-700">Masuk saja</span> untuk pembelian dan penyesuaian masuk.
           </p>
         </div>
 
