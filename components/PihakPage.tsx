@@ -79,20 +79,19 @@ export default function PihakPage({ jenis }: { jenis: "pelanggan" | "supplier" }
 
   async function simpan() {
     if (!bolehUbah || !nama.trim()) return;
-    const isi = supplier
-      ? {
+    const { error: err } = supplier
+      ? await db().from("supplier").insert({
           nama: nama.trim(),
           telepon: telepon.trim() || null,
           alamat: alamat.trim() || null,
           cp: cp.trim() || null,
           keterangan: keterangan.trim() || null,
-        }
-      : {
+        })
+      : await db().from("pelanggan").insert({
           nama: nama.trim(),
           telepon: telepon.trim() || null,
           alamat: alamat.trim() || null,
-        };
-    const { error: err } = await db().from(jenis).insert(isi);
+        });
     if (err) {
       setError(err.message);
       return;
