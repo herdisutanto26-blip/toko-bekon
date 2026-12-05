@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { db, semua } from "@/lib/api";
-import { bolehUbahMaster, useAuth } from "@/lib/auth";
+import { boleh, bolehUbahMaster, useAuth } from "@/lib/auth";
 
 type Row = {
   id: string;
@@ -15,9 +15,9 @@ type Row = {
 
 export default function PihakPage({ jenis }: { jenis: "pelanggan" | "supplier" }) {
   const { user } = useAuth();
-  const bolehUbah = bolehUbahMaster(user);
   const judul = jenis === "pelanggan" ? "Pelanggan" : "Supplier";
   const supplier = jenis === "supplier";
+  const bolehUbah = bolehUbahMaster(user) || (!!user && boleh(user, supplier ? "/supplier" : "/pelanggan"));
   const [rows, setRows] = useState<Row[]>([]);
   const [cari, setCari] = useState("");
   const [nama, setNama] = useState("");

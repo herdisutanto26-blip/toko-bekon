@@ -7,7 +7,7 @@ import InputUang from "@/components/InputUang";
 import { db, hashPin, rpc, semua } from "@/lib/api";
 import { kompresFoto, urlFoto, type FotoLampiran } from "@/lib/foto";
 import { formatRp, pesanError, todayIso } from "@/lib/format";
-import { bolehUbahMaster, useAuth } from "@/lib/auth";
+import { useAuth } from "@/lib/auth";
 
 type Kemasan = { satuan: string; harga_jual: number; konversi: number | null };
 type ProdukRingkas = {
@@ -378,7 +378,6 @@ export default function PesananForm({
   onTersimpan: (hasil: { nomor: string; penjualanId?: string; pembelianId?: string; persetujuan?: Persetujuan; dihapus?: boolean; mintaStok?: boolean }) => void;
 }) {
   const { user } = useAuth();
-  const bolehSupplier = bolehUbahMaster(user);
   const [produk, setProduk] = useState<ProdukRingkas[]>([]);
   const [pihak, setPihak] = useState<Pihak[]>([]);
   const [pihakId, setPihakId] = useState("");
@@ -576,6 +575,7 @@ export default function PesananForm({
 
   const kepala = user?.peran === "admin";
   const terkunci = beli && persetujuan !== "belum" && !kepala;
+  const bolehSupplier = beli && !terkunci && !user?.latihan;
 
   function bukaTambahSupplier(namaAwal = "") {
     setNamaSupplier(namaAwal);
@@ -1143,14 +1143,16 @@ export default function PesananForm({
         <p className={`mb-3 rounded-lg px-3 py-2 text-sm ${persetujuan === "disetujui" ? "bg-green-50 text-green-800" : persetujuan === "diajukan" ? "bg-amber-50 text-amber-900" : "bg-gray-50 text-gray-600"}`}>
           {persetujuan === "belum" && (adaSelisih || menungguProduk.length > 0
             ? "Foto ada di tiap baris. Minta ubah stok hanya muncul di baris yang stok fisiknya berbeda. Baris yang sudah sama cukup lampirkan foto."
-            : "Pilih metode bayar, samakan stok fisik, lampirkan foto tiap baris, lalu ajukan ke kepala toko.")}
+            : "Pilih metode bayar, samakan stok fisik, lampirkan foto tiap baris, lalu ajukan ke kepala toko. Jika barang tidak sesuai: ubah nama/qty/harga, hapus yang tidak dikirim, atau + Baris untuk barang baru.")}
           {persetujuan === "diajukan" && (kepala
             ? `Pengajuan menunggu persetujuan${diajukanOleh ? ` dari ${diajukanOleh}` : ""}. Foto bukti ada di tiap baris, klik untuk melihat. Anda bisa mengubah isian, menyetujui, atau menghapus dengan PIN.`
             : "Menunggu persetujuan kepala toko. Foto bukti ada di tiap baris. Cetak belum bisa dipakai.")}
           {persetujuan === "disetujui" && bayarDulu && "Disetujui. Masuk pembelian aktif setelah nota supplier, bukti bayar, dan foto penerimaan tiap barang lengkap. Nota pembelian langsung lunas."}
           {persetujuan === "disetujui" && cara === "tempo" && "Disetujui sebagai hutang. Masuk pembelian aktif setelah nota atau faktur dan foto penerimaan tiap barang lengkap. Isi jatuh tempo dari nota supplier."}
           {persetujuan === "disetujui" && !cara && "Disetujui. Cetak tanpa harga untuk supplier. Metode bayar belum dipilih, jadi masuk pembelian tetap seperti sebelumnya."}
-          {persetujuan === "disetujui" && kepala && " Untuk revisi, kembalikan ke pengisian."}
+          {persetujuan === "disetujui" && (kepala
+            ? " Untuk revisi nama/qty/harga atau barang tidak dikirim, kembalikan ke pengisian."
+            : " Untuk revisi barang yang tidak sesuai, minta kepala toko kembalikan ke pengisian.")}
         </p>
       )}
       {error && <p className="text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2 mb-3">{error}</p>}
@@ -1163,11 +1165,11 @@ export default function PesananForm({
         <div className="text-sm text-gray-600 md:col-span-2">
           <div className="flex items-center justify-between gap-2">
             <span>{beli ? "Supplier" : "Pelanggan (kosongkan jika umum)"}</span>
-            {beli && bolehSupplier && !terkunci && (
+            {bolehSupplier && (
               <button
                 type="button"
                 onClick={() => bukaTambahSupplier()}
-                className="text-xs font-medium text-orange-700 hover:text-orange-800"
+                className="rounded-lg border border-orange-300 bg-orange-50 px-2.5 py-1 text-xs font-semibold text-orange-800 hover:bg-orange-100"
               >
                 + Tambah supplier
               </button>
@@ -1178,7 +1180,7 @@ export default function PesananForm({
               daftar={pihak}
               nilai={pihakId}
               onPilih={setPihakId}
-              onTambah={bolehSupplier && !terkunci ? bukaTambahSupplier : undefined}
+              onTambah={bolehSupplier ? bukaTambahSupplier : undefined}
               kunci={terkunci}
             />
           ) : (
@@ -1241,6 +1243,11 @@ export default function PesananForm({
         </div>
       )}
       <div className="space-y-2 mb-4">
+        {beli && !terkunci && (
+          <p className="text-xs text-gray-500">
+            Barang tidak sesuai: ubah nama, qty, atau harga. Tidak dikirim: tekan × pada baris. Ada barang tambahan: + Baris.
+          </p>
+        )}
         {beli && (
           <div className={`hidden gap-2 text-xs font-medium text-gray-500 sm:grid ${kolomBeli}`}>
             <span>Barang</span>
