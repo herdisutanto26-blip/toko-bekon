@@ -6,12 +6,19 @@ import { LembarCetak } from "@/components/Cetak";
 import InputUang from "@/components/InputUang";
 import KartuStok from "@/components/KartuStok";
 import { db, hashPin, rpc, semua } from "@/lib/api";
-import { formatFrekuensi, muatFrekuensiKeluar, type FrekuensiKeluar } from "@/lib/frekuensi-keluar";
+import {
+  formatFrekuensi,
+  muatFrekuensiKeluar,
+  muatRingkasHargaBeli,
+  saranHargaJual,
+  type FrekuensiKeluar,
+  type RingkasHargaBeli,
+} from "@/lib/frekuensi-keluar";
 import { kompresFoto, urlFoto, type FotoLampiran } from "@/lib/foto";
-import { formatRp, pesanError, todayIso } from "@/lib/format";
+import { angkaUang, formatRp, pesanError, todayIso } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
 
-type Kemasan = { satuan: string; harga_jual: number; konversi: number | null };
+type Kemasan = { id?: string; satuan: string; harga_jual: number; konversi: number | null };
 type ProdukRingkas = {
   id: string;
   nama: string;
@@ -21,6 +28,18 @@ type ProdukRingkas = {
   stok: number;
   satuan: { nama: string } | null;
   kemasan: Kemasan[] | null;
+  kategori: { nama: string } | null;
+};
+type RevisiJual = {
+  produkId: string;
+  nama: string;
+  satuan: string;
+  kemasanId: string | null;
+  hargaLama: number;
+  hargaBaru: string;
+  saran: number | null;
+  lantai: number | null;
+  atap: number | null;
 };
 type Pilihan = {
   id: string;
@@ -450,8 +469,12 @@ export default function PesananForm({
   const [teksAlasanKembali, setTeksAlasanKembali] = useState("");
   const [errorAlasanKembali, setErrorAlasanKembali] = useState("");
   const [frekuensi, setFrekuensi] = useState<Record<string, FrekuensiKeluar>>({});
+  const [hargaBeli, setHargaBeli] = useState<Record<string, RingkasHargaBeli>>({});
   const [memuatFrekuensi, setMemuatFrekuensi] = useState(false);
   const [kartuProdukId, setKartuProdukId] = useState<string | null>(null);
+  const [revisiJual, setRevisiJual] = useState<RevisiJual | null>(null);
+  const [menyimpanJual, setMenyimpanJual] = useState(false);
+  const [errorRevisiJual, setErrorRevisiJual] = useState("");
 
   useEffect(() => {
     const selesai = () => { delete document.body.dataset.cetak; };
@@ -466,7 +489,7 @@ export default function PesananForm({
     semua<ProdukRingkas>((dari, sampai) =>
       db()
         .from("produk")
-        .select("id,nama,kode_sku,harga_jual,harga_beli,stok,satuan(nama),kemasan:produk_kemasan(satuan,harga_jual,konversi)")
+        .select("id,nama,kode_sku,harga_jual,harga_beli,stok,satuan(nama),kategori:kategori_id(nama),kemasan:produk_kemasan(id,satuan,harga_jual,konversi)")
         .eq("aktif", true)
         .order("nama")
         .range(dari, sampai)
@@ -563,7 +586,7 @@ export default function PesananForm({
           satuan: barisItem.satuan ?? "",
           konversi: String(Number(barisItem.konversi) > 0 ? barisItem.konversi : 1),
           qty: String(barisItem.qty),
-          harga: String(Math.round(Number(barisItem.harga_satuan) || 0)),
+          harga: String(angkaUang(barisItem.harga_satuan)),
           stokProgram: "stok_program" in barisItem && barisItem.stok_program != null ? String(barisItem.stok_program) : "",
           stokFisik: "stok_fisik" in barisItem && barisItem.stok_fisik != null ? String(barisItem.stok_fisik) : "",
         })) : [barisKosong("1")]);
@@ -630,7 +653,7 @@ export default function PesananForm({
   }, [pesananId, beli]);
 
   const total = useMemo(
-    () => baris.reduce((sum, b) => sum + Number(b.qty || 0) * Number(b.harga || 0), 0),
+    () => baris.reduce((sum, b) => sum + Number(String(b.qty).replace(",", ".") || 0) * angkaUang(b.harga), 0),
     [baris]
   );
 
@@ -646,17 +669,25 @@ export default function PesananForm({
   useEffect(() => {
     if (!lihatFrekuensi || !idProdukFrekuensi) {
       setFrekuensi({});
+      setHargaBeli({});
       setMemuatFrekuensi(false);
       return;
     }
     let batal = false;
+    const ids = idProdukFrekuensi.split(",");
     setMemuatFrekuensi(true);
-    muatFrekuensiKeluar(idProdukFrekuensi.split(","))
-      .then((data) => {
-        if (!batal) setFrekuensi(data);
+    Promise.all([muatFrekuensiKeluar(ids), muatRingkasHargaBeli(ids)])
+      .then(([freq, harga]) => {
+        if (!batal) {
+          setFrekuensi(freq);
+          setHargaBeli(harga);
+        }
       })
       .catch(() => {
-        if (!batal) setFrekuensi({});
+        if (!batal) {
+          setFrekuensi({});
+          setHargaBeli({});
+        }
       })
       .finally(() => {
         if (!batal) setMemuatFrekuensi(false);
@@ -815,12 +846,28 @@ export default function PesananForm({
     return Math.round((qtyDasar / konv) * 1e6) / 1e6;
   }
 
+  function hargaJualBaris(b: Baris) {
+    const item = produk.find((p) => p.id === b.produk_id);
+    if (!item) return 0;
+    const pilihan = daftarPilihan(item).find((p) => p.satuan === b.satuan)
+      ?? daftarPilihan(item)[0];
+    return pilihan ? Number(pilihan.hargaJual) || 0 : Number(item.harga_jual) || 0;
+  }
+
+  function hargaDasarKeSatuanBaris(hargaDasar: number | null | undefined, b: Baris) {
+    if (hargaDasar == null || !Number.isFinite(hargaDasar)) return null;
+    const konv = Number(b.konversi) > 0 ? Number(b.konversi) : 1;
+    return Math.round(hargaDasar * konv * 100) / 100;
+  }
+
   function ringkasFrekuensi(b: Baris) {
     const data = frekuensi[b.produk_id];
-    if (!data) return null;
+    const harga = hargaBeli[b.produk_id];
+    if (memuatFrekuensi && !data && !harga) return null;
+    if (!data && !harga) return null;
     const satuan = b.satuan || "unit";
-    const q30 = qtyDalamSatuanBaris(data.qty30, b);
-    const q90 = qtyDalamSatuanBaris(data.qty90, b);
+    const q30 = data ? qtyDalamSatuanBaris(data.qty30, b) : 0;
+    const q90 = data ? qtyDalamSatuanBaris(data.qty90, b) : 0;
     const perMinggu = Math.round((q30 / 4.2857) * 100) / 100;
     const stokFisik = b.stokFisik.trim() === "" ? null : Number(b.stokFisik.replace(",", "."));
     const stokProgram = nilaiStokProgram(b);
@@ -834,18 +881,141 @@ export default function PesananForm({
     const mingguSisa = perMinggu > 0 ? Math.round((stokSekarang / perMinggu) * 10) / 10 : null;
     const targetStok = perMinggu * targetMinggu;
     const saranBeli =
-      perMinggu <= 0
+      !data || perMinggu <= 0
         ? null
         : Math.max(0, Math.ceil((targetStok - stokSekarang) * 100) / 100);
     const qtyPb = Number(String(b.qty).replace(",", "."));
-    return { data, satuan, q30, q90, perMinggu, stokSekarang, mingguSisa, targetMinggu, saranBeli, qtyPb };
+    const hargaPb = angkaUang(b.harga);
+    const beliMin = hargaDasarKeSatuanBaris(harga?.min, b);
+    const beliMax = hargaDasarKeSatuanBaris(harga?.max, b);
+    const beliTerakhir = hargaDasarKeSatuanBaris(harga?.terakhir, b);
+    const jualSekarang = hargaJualBaris(b);
+    const item = produk.find((p) => p.id === b.produk_id);
+    const saranJual = saranHargaJual({
+      hargaPb,
+      beliMin,
+      beliMax,
+      beliTerakhir,
+      hargaJualSekarang: jualSekarang,
+      namaKategori: item?.kategori?.nama,
+      namaProduk: item?.nama,
+    });
+    return {
+      data,
+      harga,
+      satuan,
+      q30,
+      q90,
+      perMinggu,
+      stokSekarang,
+      mingguSisa,
+      targetMinggu,
+      saranBeli,
+      qtyPb,
+      hargaPb,
+      beliMin,
+      beliMax,
+      beliTerakhir,
+      jualSekarang,
+      saranJual,
+    };
+  }
+
+  function bukaRevisiJual(b: Baris) {
+    const item = produk.find((p) => p.id === b.produk_id);
+    if (!item) return;
+    const ringkas = ringkasFrekuensi(b);
+    const kemasanCocok = (item.kemasan ?? []).find((k) => k.satuan === b.satuan)
+      ?? (item.kemasan ?? []).find((k) => k.satuan.toLowerCase() === (item.satuan?.nama || "").toLowerCase() && (k.konversi == null || Number(k.konversi) === 1))
+      ?? null;
+    setErrorRevisiJual("");
+    setRevisiJual({
+      produkId: item.id,
+      nama: item.nama,
+      satuan: b.satuan || item.satuan?.nama || "satuan",
+      kemasanId: kemasanCocok?.id ?? null,
+      hargaLama: ringkas?.jualSekarang ?? hargaJualBaris(b),
+      hargaBaru: String(ringkas?.saranJual.saran ?? ringkas?.jualSekarang ?? hargaJualBaris(b) ?? 0),
+      saran: ringkas?.saranJual.saran ?? null,
+      lantai: ringkas?.saranJual.lantai ?? null,
+      atap: ringkas?.saranJual.atap ?? null,
+    });
+  }
+
+  async function simpanRevisiJual() {
+    if (!revisiJual || user?.latihan) return;
+    const angka = angkaUang(revisiJual.hargaBaru);
+    if (angka <= 0) {
+      setErrorRevisiJual("Isi harga jual yang valid.");
+      return;
+    }
+    const item = produk.find((p) => p.id === revisiJual.produkId);
+    if (!item) {
+      setErrorRevisiJual("Produk tidak ditemukan.");
+      return;
+    }
+    setMenyimpanJual(true);
+    setErrorRevisiJual("");
+    try {
+      const satuanStok = (item.satuan?.nama || "").toLowerCase();
+      const kemasan = revisiJual.kemasanId
+        ? (item.kemasan ?? []).find((k) => k.id === revisiJual.kemasanId) ?? null
+        : null;
+      const kemasanDasar = (item.kemasan ?? []).filter(
+        (k) => k.satuan.toLowerCase() === satuanStok && (k.konversi == null || Number(k.konversi) === 1)
+      );
+      if (kemasan?.id) {
+        const { error } = await db().from("produk_kemasan").update({ harga_jual: angka }).eq("id", kemasan.id);
+        if (error) throw new Error(pesanError(error.message));
+        const dasar = kemasan.satuan.toLowerCase() === satuanStok && (kemasan.konversi == null || Number(kemasan.konversi) === 1);
+        if (dasar) {
+          const { error: errProduk } = await db()
+            .from("produk")
+            .update({ harga_jual: angka, updated_at: new Date().toISOString() })
+            .eq("id", item.id);
+          if (errProduk) throw new Error(pesanError(errProduk.message));
+        }
+      } else {
+        const { error } = await db()
+          .from("produk")
+          .update({ harga_jual: angka, updated_at: new Date().toISOString() })
+          .eq("id", item.id);
+        if (error) throw new Error(pesanError(error.message));
+        if (kemasanDasar.length === 1 && kemasanDasar[0].id) {
+          const { error: errKemasan } = await db()
+            .from("produk_kemasan")
+            .update({ harga_jual: angka })
+            .eq("id", kemasanDasar[0].id);
+          if (errKemasan) throw new Error(pesanError(errKemasan.message));
+        }
+      }
+      setProduk((daftar) =>
+        daftar.map((p) => {
+          if (p.id !== item.id) return p;
+          const kemasanBaru = (p.kemasan ?? []).map((k) => {
+            if (kemasan?.id && k.id === kemasan.id) return { ...k, harga_jual: angka };
+            if (!kemasan && kemasanDasar.length === 1 && k.id === kemasanDasar[0].id) return { ...k, harga_jual: angka };
+            return k;
+          });
+          const ubahUtama = !kemasan
+            || (kemasan.satuan.toLowerCase() === satuanStok && (kemasan.konversi == null || Number(kemasan.konversi) === 1));
+          return { ...p, harga_jual: ubahUtama ? angka : p.harga_jual, kemasan: kemasanBaru };
+        })
+      );
+      setInfo(`Harga jual ${item.nama} (${revisiJual.satuan}) diubah ke ${formatRp(angka)}.`);
+      setRevisiJual(null);
+    } catch (e) {
+      setErrorRevisiJual(e instanceof Error ? e.message : "Gagal menyimpan harga jual.");
+    } finally {
+      setMenyimpanJual(false);
+    }
   }
 
   function itemSiap() {
     return isiBarang.map((b) => ({
       produk_id: b.produk_id,
       qty: Number(b.qty),
-      harga_satuan: Number(b.harga || 0),
+      harga_satuan: angkaUang(b.harga),
       satuan: b.satuan,
       konversi: Number(b.konversi) > 0 ? Number(b.konversi) : 1,
       ...(beli ? { stok_fisik: b.stokFisik.trim() === "" ? null : Number(b.stokFisik.replace(",", ".")) } : {}),
@@ -1497,7 +1667,7 @@ export default function PesananForm({
             produk_id: pilihan?.id ?? "",
             satuan: pilihan?.satuan ?? "",
             konversi: pilihan ? String(pilihan.konversi) : "1",
-            harga: pilihan ? String(Math.round(beli ? pilihan.hargaBeli : pilihan.hargaJual)) : r.harga,
+            harga: pilihan ? String(angkaUang(beli ? pilihan.hargaBeli : pilihan.hargaJual)) : r.harga,
             stokFisik: pilihan && pilihan.id === r.produk_id && pilihan.satuan === r.satuan ? r.stokFisik : "",
           } : r));
           if (!beli) {
@@ -1560,20 +1730,24 @@ export default function PesananForm({
                     <div className="col-span-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 sm:col-span-6">
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div>
-                          <p className="text-xs font-medium text-sky-950">Tingkat keluar (dari penjualan)</p>
+                          <p className="text-xs font-medium text-sky-950">Analisis barang (keluar & harga)</p>
                           {memuatFrekuensi && !keluar ? (
-                            <p className="mt-1 text-xs text-sky-800">Menghitung frekuensi...</p>
+                            <p className="mt-1 text-xs text-sky-800">Menghitung frekuensi dan harga...</p>
                           ) : keluar ? (
                             <div className="mt-1 space-y-1 text-xs text-sky-900">
-                              <p>
-                                30 hari: <span className="font-semibold">{formatFrekuensi(keluar.q30, keluar.satuan)}</span>
-                                {" · "}{keluar.data.nota30} nota
-                                {" · "}≈ {formatFrekuensi(keluar.perMinggu, keluar.satuan)}/minggu
-                                <br />
-                                90 hari: <span className="font-semibold">{formatFrekuensi(keluar.q90, keluar.satuan)}</span>
-                                {" · "}{keluar.data.nota90} nota
-                                {keluar.data.terakhir ? ` · terakhir ${keluar.data.terakhir}` : " · belum ada penjualan 90 hari"}
-                              </p>
+                              {keluar.data ? (
+                                <p>
+                                  30 hari: <span className="font-semibold">{formatFrekuensi(keluar.q30, keluar.satuan)}</span>
+                                  {" · "}{keluar.data.nota30} nota
+                                  {" · "}≈ {formatFrekuensi(keluar.perMinggu, keluar.satuan)}/minggu
+                                  <br />
+                                  90 hari: <span className="font-semibold">{formatFrekuensi(keluar.q90, keluar.satuan)}</span>
+                                  {" · "}{keluar.data.nota90} nota
+                                  {keluar.data.terakhir ? ` · terakhir ${keluar.data.terakhir}` : " · belum ada penjualan 90 hari"}
+                                </p>
+                              ) : (
+                                <p className="text-sky-800">Belum ada penjualan 90 hari terakhir.</p>
+                              )}
                               <p className="rounded-md bg-white/70 px-2 py-1.5 text-sky-950">
                                 {keluar.saranBeli == null ? (
                                   <>Saran beli: belum bisa dihitung (tidak ada penjualan 30 hari).</>
@@ -1601,20 +1775,69 @@ export default function PesananForm({
                                   </>
                                 )}
                               </p>
+                              <p className="rounded-md bg-white/70 px-2 py-1.5 text-sky-950">
+                                {keluar.beliMin == null && keluar.beliMax == null ? (
+                                  <>Harga beli riwayat: belum ada nota pembelian untuk satuan ini.</>
+                                ) : (
+                                  <>
+                                    Harga beli riwayat ({keluar.satuan}): terendah{" "}
+                                    <span className="font-semibold">{formatRp(keluar.beliMin ?? 0)}</span>
+                                    {" · "}tertinggi{" "}
+                                    <span className="font-semibold">{formatRp(keluar.beliMax ?? 0)}</span>
+                                    {keluar.beliTerakhir != null && (
+                                      <>
+                                        {" · "}terakhir <span className="font-semibold">{formatRp(keluar.beliTerakhir)}</span>
+                                        {keluar.harga?.tanggalTerakhir ? ` (${keluar.harga.tanggalTerakhir})` : ""}
+                                      </>
+                                    )}
+                                    {keluar.harga?.nota ? ` · ${keluar.harga.nota} nota` : ""}
+                                  </>
+                                )}
+                                <br />
+                                Harga PB sekarang: <span className="font-semibold">{formatRp(keluar.hargaPb)}</span>
+                                {" · "}harga jual sekarang:{" "}
+                                <span className="font-semibold">{formatRp(keluar.jualSekarang)}</span>
+                                <br />
+                                {keluar.saranJual.saran == null ? (
+                                  <>Saran jual: belum bisa dihitung.</>
+                                ) : (
+                                  <>
+                                    <span className="font-semibold">Saran jual: {formatRp(keluar.saranJual.saran)}</span>
+                                    {keluar.saranJual.acuan != null ? ` · acuan beli ${formatRp(keluar.saranJual.acuan)}` : ""}
+                                    {keluar.saranJual.lantai != null && keluar.saranJual.atap != null
+                                      ? ` · kisaran kompetitif ${formatRp(keluar.saranJual.lantai)}–${formatRp(keluar.saranJual.atap)}`
+                                      : ""}
+                                    <br />
+                                    {keluar.saranJual.catatan}
+                                  </>
+                                )}
+                              </p>
                             </div>
                           ) : (
-                            <p className="mt-1 text-xs text-sky-800">Belum ada penjualan 90 hari terakhir.</p>
+                            <p className="mt-1 text-xs text-sky-800">Belum ada data keluar atau harga untuk barang ini.</p>
                           )}
                         </div>
-                        {itemKartu && (
-                          <button
-                            type="button"
-                            onClick={() => setKartuProdukId(b.produk_id)}
-                            className="rounded-md border border-sky-300 bg-white px-2.5 py-1 text-xs font-medium text-sky-900 hover:bg-sky-100"
-                          >
-                            Lihat kartu stok
-                          </button>
-                        )}
+                        <div className="flex flex-col items-stretch gap-1.5 sm:items-end">
+                          {itemKartu && (
+                            <button
+                              type="button"
+                              onClick={() => setKartuProdukId(b.produk_id)}
+                              className="rounded-md border border-sky-300 bg-white px-2.5 py-1 text-xs font-medium text-sky-900 hover:bg-sky-100"
+                            >
+                              Lihat kartu stok
+                            </button>
+                          )}
+                          {itemKartu && (
+                            <button
+                              type="button"
+                              onClick={() => bukaRevisiJual(b)}
+                              disabled={user?.latihan}
+                              className="rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-950 hover:bg-amber-100 disabled:opacity-50"
+                            >
+                              Revisi harga jual
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
                   )}
@@ -2005,6 +2228,69 @@ export default function PesananForm({
         </div>,
         document.body
       )}
+      {revisiJual && createPortal(
+        <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/40 p-3 sm:items-center sm:p-4">
+          <div className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-xl">
+            <div className="flex items-start justify-between border-b border-gray-200 px-5 py-4">
+              <div>
+                <h3 className="font-semibold text-gray-900">Revisi harga jual</h3>
+                <p className="mt-1 text-sm text-gray-800">{revisiJual.nama}</p>
+                <p className="text-xs text-gray-500">Satuan {revisiJual.satuan} · langsung tersimpan ke master produk</p>
+              </div>
+              <button type="button" onClick={() => setRevisiJual(null)} className="inline-flex h-10 w-10 items-center justify-center text-2xl leading-none text-gray-900" aria-label="Tutup">&times;</button>
+            </div>
+            <div className="space-y-3 px-5 py-5">
+              {errorRevisiJual && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">{errorRevisiJual}</p>}
+              <p className="text-xs text-gray-600">
+                Harga jual sekarang <span className="font-medium text-gray-900">{formatRp(revisiJual.hargaLama)}</span>
+                {revisiJual.saran != null && (
+                  <>
+                    {" · "}saran <span className="font-medium text-gray-900">{formatRp(revisiJual.saran)}</span>
+                  </>
+                )}
+                {revisiJual.lantai != null && revisiJual.atap != null && (
+                  <>
+                    <br />
+                    Kisaran kompetitif {formatRp(revisiJual.lantai)}–{formatRp(revisiJual.atap)}
+                  </>
+                )}
+              </p>
+              <label className="block text-sm text-gray-600">
+                Harga jual baru
+                <InputUang
+                  value={revisiJual.hargaBaru}
+                  onChange={(nilai) => setRevisiJual((r) => (r ? { ...r, hargaBaru: nilai } : r))}
+                  autoFocus
+                  className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2"
+                />
+              </label>
+              {revisiJual.saran != null && (
+                <button
+                  type="button"
+                  onClick={() => setRevisiJual((r) => (r ? { ...r, hargaBaru: String(r.saran) } : r))}
+                  className="text-xs font-medium text-sky-800 hover:underline"
+                >
+                  Pakai saran {formatRp(revisiJual.saran)}
+                </button>
+              )}
+            </div>
+            <div className="flex justify-end gap-2 border-t border-gray-200 px-5 py-4">
+              <button type="button" onClick={() => setRevisiJual(null)} className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700">
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => { void simpanRevisiJual(); }}
+                disabled={menyimpanJual || user?.latihan}
+                className="rounded-lg bg-orange-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+              >
+                {menyimpanJual ? "Menyimpan..." : "Simpan harga jual"}
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
       {kartuProdukId && (() => {
         const item = produk.find((p) => p.id === kartuProdukId);
         if (!item) return null;
@@ -2067,14 +2353,14 @@ function LembarPesanan({
     telepon: pihak?.telepon ?? undefined,
     baris: isi.map((b) => {
       const item = produk.find((p) => p.id === b.produk_id);
-      const jumlah = Number(b.qty || 0) * Number(b.harga || 0);
+      const jumlah = Number(String(b.qty).replace(",", ".") || 0) * angkaUang(b.harga);
       const stok = nilaiStokProgram(b);
       const fisik = b.stokFisik.trim() === "" ? null : Number(b.stokFisik.replace(",", "."));
       return {
         key: b.key,
         nama: item?.nama || "Barang",
         qty: `${Number(b.qty)}${b.satuan ? ` ${b.satuan}` : ""}`,
-        harga: formatRp(Number(b.harga || 0)),
+        harga: formatRp(angkaUang(b.harga)),
         jumlah: formatRp(jumlah),
         ...(beli ? {
           stokProgram: stok == null ? "—" : teksAngka(stok),
@@ -2082,7 +2368,7 @@ function LembarPesanan({
         } : {}),
       };
     }),
-    total: isi.reduce((sum, b) => sum + Number(b.qty || 0) * Number(b.harga || 0), 0),
+    total: isi.reduce((sum, b) => sum + Number(String(b.qty).replace(",", ".") || 0) * angkaUang(b.harga), 0),
     catatan,
   };
   return (

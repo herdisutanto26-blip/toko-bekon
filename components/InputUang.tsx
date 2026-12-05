@@ -23,7 +23,7 @@ export default function InputUang({ value, onChange, className, placeholder, ...
     <input
       {...rest}
       ref={ref}
-      inputMode="numeric"
+      inputMode="decimal"
       value={tampil}
       placeholder={placeholder ?? "Rp 0"}
       onChange={(e) => onChange(parseUang(e.target.value))}

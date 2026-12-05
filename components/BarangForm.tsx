@@ -7,7 +7,7 @@ import { LembarCetak, TombolCetak } from "@/components/Cetak";
 import InputUang from "@/components/InputUang";
 import { db, rpc, semua } from "@/lib/api";
 import { supabase } from "@/lib/supabase";
-import { formatRp, todayIso } from "@/lib/format";
+import { angkaUang, formatRp, todayIso } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
 import { urlFoto } from "@/lib/foto";
 
@@ -246,7 +246,7 @@ export default function BarangForm({
           satuan: barisItem.satuan ?? "",
           konversi: String(Number(barisItem.konversi) > 0 ? barisItem.konversi : 1),
           qty: String(barisItem.qty),
-          harga: String(Math.round(Number(barisItem.harga_satuan) || 0)),
+          harga: String(angkaUang(barisItem.harga_satuan)),
         })) : [{ key: "1", produk_id: "", satuan: "", konversi: "1", qty: "1", harga: "" }]);
         setCadangan(pakai);
 
@@ -360,7 +360,7 @@ export default function BarangForm({
           satuan: barisItem.satuan ?? "",
           konversi: String(Number(barisItem.konversi) > 0 ? barisItem.konversi : 1),
           qty: String(barisItem.qty),
-          harga: String(Math.round(Number(barisItem.harga_satuan) || 0)),
+          harga: String(angkaUang(barisItem.harga_satuan)),
         })) : [{ key: "1", produk_id: "", satuan: "", konversi: "1", qty: "1", harga: "" }]);
         setCadangan(pakai);
         if (kode === "1-1120" || kode === "1-1130") {
@@ -379,7 +379,7 @@ export default function BarangForm({
   }, [notaId, jual]);
 
   const total = useMemo(() => {
-    return baris.reduce((sum, b) => sum + Number(b.qty || 0) * Number(b.harga || 0), 0);
+    return baris.reduce((sum, b) => sum + Number(String(b.qty).replace(",", ".") || 0) * angkaUang(b.harga), 0);
   }, [baris]);
   const grand = Math.max(0, total - Number(diskon || 0));
   const uangBayar = Number(bayar || 0);
@@ -394,7 +394,7 @@ export default function BarangForm({
               produk_id: pilihan?.id ?? "",
               satuan: pilihan?.satuan ?? "",
               konversi: pilihan ? String(pilihan.konversi) : "1",
-              harga: pilihan ? String(Math.round(jual ? pilihan.hargaJual : pilihan.hargaBeli)) : r.harga,
+              harga: pilihan ? String(angkaUang(jual ? pilihan.hargaJual : pilihan.hargaBeli)) : r.harga,
             }
           : r
       )
@@ -412,7 +412,7 @@ export default function BarangForm({
       .map((b) => ({
         produk_id: b.produk_id,
         qty: Number(b.qty),
-        harga_satuan: Number(b.harga || 0),
+        harga_satuan: angkaUang(b.harga),
         satuan: b.satuan,
         konversi: Number(b.konversi) > 0 ? Number(b.konversi) : 1,
       }));
@@ -578,7 +578,7 @@ export default function BarangForm({
               />
               <input value={b.qty} onChange={(e) => setBaris((rows) => rows.map((r) => r.key === b.key ? { ...r, qty: e.target.value } : r))} className="col-span-2 border border-gray-300 rounded-lg px-3 py-2 text-sm" placeholder="Qty" />
               <InputUang value={b.harga} onChange={(nilai) => setBaris((rows) => rows.map((r) => r.key === b.key ? { ...r, harga: nilai } : r))} className="col-span-2 border border-gray-300 rounded-lg px-3 py-2 text-sm text-right" placeholder="Harga" />
-              <p className="col-span-3 flex items-center justify-end text-sm font-medium text-gray-800">{formatRp(Number(b.qty || 0) * Number(b.harga || 0))}</p>
+              <p className="col-span-3 flex items-center justify-end text-sm font-medium text-gray-800">{formatRp(Number(String(b.qty).replace(",", ".") || 0) * angkaUang(b.harga))}</p>
               {baris.length > 1 && (
                 <button type="button" onClick={() => setBaris((rows) => rows.filter((r) => r.key !== b.key))} className="col-span-12 -mt-1 text-left text-xs text-gray-500">
                   Hapus
@@ -812,12 +812,12 @@ function LembarNota({
   const isi = baris.filter((b) => b.produk_id && Number(b.qty) > 0);
   const barisCetak = isi.map((b) => {
     const item = produk.find((p) => p.id === b.produk_id);
-    const jumlah = Number(b.qty || 0) * Number(b.harga || 0);
+    const jumlah = Number(String(b.qty).replace(",", ".") || 0) * angkaUang(b.harga);
     return {
       key: b.key,
       nama: item?.nama || "Barang",
       qty: `${Number(b.qty)}${b.satuan ? ` ${b.satuan}` : ""}`,
-      harga: formatRp(Number(b.harga || 0)),
+      harga: formatRp(angkaUang(b.harga)),
       jumlah: formatRp(jumlah),
     };
   });

@@ -1,24 +1,85 @@
-export function formatRp(n: number) {
-  return "Rp " + Math.round(n || 0).toLocaleString("id-ID");
+function normalisasiUang(n: number) {
+  if (!Number.isFinite(n) || n < 0) return null;
+  // Maksimal 2 desimal (sen), buang noise floating point.
+  return Math.round(n * 100) / 100;
 }
 
+function teksAngkaUang(n: number) {
+  return n.toLocaleString("id-ID", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+}
+
+export function formatRp(n: number) {
+  const nilai = normalisasiUang(Number(n) || 0) ?? 0;
+  return "Rp " + teksAngkaUang(nilai);
+}
+
+/**
+ * Hasil string angka untuk state (titik desimal), siap Number().
+ * Contoh masuk: "Rp 3.918,5" / "3918,50" / "3918.5" → "3918.5"
+ * Draf koma: "3918," tetap "3918," supaya bisa lanjut ketik sen.
+ */
 export function parseUang(teks: string) {
-  const bersih = teks.trim();
-  if (/^-?\d+(\.\d+)?$/.test(bersih)) {
-    const n = Math.round(Number(bersih));
-    if (!Number.isFinite(n) || n < 0) return "";
-    return String(n);
+  const mentah = teks.trim().replace(/^Rp\s*/i, "");
+  if (!mentah) return "";
+
+  // Draf desimal sedang diketik
+  if (/^\d{1,3}(\.\d{3})*,$/.test(mentah) || /^\d+,$/.test(mentah)) {
+    const utuh = mentah.replace(/\./g, "").slice(0, -1).replace(/^0+(?=\d)/, "") || "0";
+    return `${utuh},`;
   }
-  return bersih.replace(/\D/g, "").replace(/^0+(?=\d)/, "");
+
+  let n: number;
+  if (mentah.includes(",")) {
+    // Format id-ID: 3.918,50 atau 3918,5
+    const [kiri, kanan = ""] = mentah.replace(/\./g, "").split(",");
+    n = Number(`${kiri || "0"}.${kanan.slice(0, 2)}`);
+  } else if (/^\d{1,3}(\.\d{3})+$/.test(mentah)) {
+    // Hanya pemisah ribuan: 3.918.000
+    n = Number(mentah.replace(/\./g, ""));
+  } else if (/^-?\d+(\.\d+)?$/.test(mentah)) {
+    n = Number(mentah);
+  } else {
+    const hanya = mentah.replace(/[^\d,]/g, "");
+    if (!hanya) return "";
+    if (hanya.includes(",")) {
+      const [kiri, kanan = ""] = hanya.split(",");
+      n = Number(`${kiri.replace(/^0+(?=\d)/, "") || "0"}.${kanan.slice(0, 2)}`);
+    } else {
+      n = Number(hanya.replace(/^0+(?=\d)/, "") || "0");
+    }
+  }
+
+  const nilai = normalisasiUang(n);
+  if (nilai == null) return "";
+  return String(nilai);
 }
 
 export function teksUang(nilai: string | number | null | undefined) {
   if (nilai === "" || nilai == null) return "";
+  if (typeof nilai === "string" && nilai.trim().endsWith(",")) {
+    const dasar = nilai.trim().slice(0, -1).replace(/\D/g, "").replace(/^0+(?=\d)/, "") || "0";
+    return "Rp " + teksAngkaUang(Number(dasar)) + ",";
+  }
   const digit = typeof nilai === "number"
-    ? (Number.isFinite(nilai) && nilai >= 0 ? String(Math.round(nilai)) : "")
+    ? (() => {
+        const n = normalisasiUang(nilai);
+        return n == null ? "" : String(n);
+      })()
     : parseUang(nilai);
   if (!digit) return "";
-  return "Rp " + Number(digit).toLocaleString("id-ID");
+  if (digit.endsWith(",")) {
+    const dasar = digit.slice(0, -1) || "0";
+    return "Rp " + teksAngkaUang(Number(dasar)) + ",";
+  }
+  return "Rp " + teksAngkaUang(Number(digit));
+}
+
+/** Angka uang dari state input (mendukung draf "3918,"). */
+export function angkaUang(nilai: string | number | null | undefined) {
+  if (nilai === "" || nilai == null) return 0;
+  if (typeof nilai === "number") return normalisasiUang(nilai) ?? 0;
+  const teks = nilai.trim().endsWith(",") ? nilai.trim().slice(0, -1) : nilai.trim();
+  return normalisasiUang(Number(teks)) ?? 0;
 }
 
 export function todayIso() {
