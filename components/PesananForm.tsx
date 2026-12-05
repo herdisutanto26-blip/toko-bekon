@@ -7,7 +7,7 @@ import InputUang from "@/components/InputUang";
 import { db, hashPin, rpc, semua } from "@/lib/api";
 import { kompresFoto, urlFoto, type FotoLampiran } from "@/lib/foto";
 import { formatRp, pesanError, todayIso } from "@/lib/format";
-import { useAuth } from "@/lib/auth";
+import { bolehUbahMaster, useAuth } from "@/lib/auth";
 
 type Kemasan = { satuan: string; harga_jual: number; konversi: number | null };
 type ProdukRingkas = {
@@ -230,11 +230,13 @@ function CariNama({
   daftar,
   nilai,
   onPilih,
+  onTambah,
   kunci = false,
 }: {
   daftar: Pihak[];
   nilai: string;
   onPilih: (id: string) => void;
+  onTambah?: (namaAwal?: string) => void;
   kunci?: boolean;
 }) {
   const terpilih = daftar.find((p) => p.id === nilai) ?? null;
@@ -291,7 +293,19 @@ function CariNama({
       {kata.length < 1 ? (
         <p className="px-3 py-2 text-xs text-gray-500">Ketik untuk menyaring nama.</p>
       ) : hasil.length === 0 ? (
-        <p className="px-3 py-2 text-xs text-gray-500">Tidak ada nama dengan kata itu.</p>
+        <div className="px-3 py-2">
+          <p className="text-xs text-gray-500">Tidak ada nama dengan kata itu.</p>
+          {onTambah && (
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => { setBuka(false); onTambah(teks.trim()); }}
+              className="mt-1 block w-full rounded-lg bg-orange-50 px-2 py-1.5 text-left text-sm font-medium text-orange-800 hover:bg-orange-100"
+            >
+              + Tambah supplier “{teks.trim()}”
+            </button>
+          )}
+        </div>
       ) : (
         hasil.map((p, i) => (
           <button
@@ -364,6 +378,7 @@ export default function PesananForm({
   onTersimpan: (hasil: { nomor: string; penjualanId?: string; pembelianId?: string; persetujuan?: Persetujuan; dihapus?: boolean; mintaStok?: boolean }) => void;
 }) {
   const { user } = useAuth();
+  const bolehSupplier = bolehUbahMaster(user);
   const [produk, setProduk] = useState<ProdukRingkas[]>([]);
   const [pihak, setPihak] = useState<Pihak[]>([]);
   const [pihakId, setPihakId] = useState("");
@@ -377,6 +392,14 @@ export default function PesananForm({
   const [nomor, setNomor] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [tambahSupplier, setTambahSupplier] = useState(false);
+  const [namaSupplier, setNamaSupplier] = useState("");
+  const [cpSupplier, setCpSupplier] = useState("");
+  const [teleponSupplier, setTeleponSupplier] = useState("");
+  const [alamatSupplier, setAlamatSupplier] = useState("");
+  const [ketSupplier, setKetSupplier] = useState("");
+  const [errorSupplier, setErrorSupplier] = useState("");
+  const [savingSupplier, setSavingSupplier] = useState(false);
   const [siap, setSiap] = useState(!pesananId);
   const [menuCetak, setMenuCetak] = useState(false);
   const [mintaPin, setMintaPin] = useState(false);
@@ -553,6 +576,58 @@ export default function PesananForm({
 
   const kepala = user?.peran === "admin";
   const terkunci = beli && persetujuan !== "belum" && !kepala;
+
+  function bukaTambahSupplier(namaAwal = "") {
+    setNamaSupplier(namaAwal);
+    setCpSupplier("");
+    setTeleponSupplier("");
+    setAlamatSupplier("");
+    setKetSupplier("");
+    setErrorSupplier("");
+    setTambahSupplier(true);
+  }
+
+  async function simpanSupplierBaru() {
+    if (!bolehSupplier || !namaSupplier.trim()) {
+      setErrorSupplier("Nama supplier wajib diisi");
+      return;
+    }
+    setSavingSupplier(true);
+    setErrorSupplier("");
+    try {
+      let masuk = await db()
+        .from("supplier")
+        .insert({
+          nama: namaSupplier.trim(),
+          telepon: teleponSupplier.trim() || null,
+          alamat: alamatSupplier.trim() || null,
+          cp: cpSupplier.trim() || null,
+          keterangan: ketSupplier.trim() || null,
+        })
+        .select("id,nama,telepon,alamat")
+        .single();
+      if (masuk.error && /cp|keterangan/i.test(masuk.error.message)) {
+        masuk = await db()
+          .from("supplier")
+          .insert({
+            nama: namaSupplier.trim(),
+            telepon: teleponSupplier.trim() || null,
+            alamat: alamatSupplier.trim() || null,
+          })
+          .select("id,nama,telepon,alamat")
+          .single();
+      }
+      if (masuk.error) throw new Error(pesanError(masuk.error.message));
+      const baru = masuk.data as Pihak;
+      setPihak((sekarang) => [...sekarang, baru].sort((a, b) => a.nama.localeCompare(b.nama, "id")));
+      setPihakId(baru.id);
+      setTambahSupplier(false);
+    } catch (err) {
+      setErrorSupplier(err instanceof Error ? err.message : "Supplier gagal disimpan");
+    } finally {
+      setSavingSupplier(false);
+    }
+  }
   const bolehCetak = !beli || persetujuan === "disetujui";
   const isiBarang = baris.filter((b) => b.produk_id && Number(b.qty) > 0);
   const stokFisikSiap = isiBarang.length > 0 && isiBarang.every((b) => b.stokFisik.trim() !== "" && Number(b.stokFisik.replace(",", ".")) >= 0);
@@ -1085,10 +1160,27 @@ export default function PesananForm({
           Tanggal
           <input type="date" value={tanggal} onChange={(e) => setTanggal(e.target.value)} disabled={terkunci} className="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2 disabled:bg-gray-50" />
         </label>
-        <label className="text-sm text-gray-600 md:col-span-2">
-          {beli ? "Supplier" : "Pelanggan (kosongkan jika umum)"}
+        <div className="text-sm text-gray-600 md:col-span-2">
+          <div className="flex items-center justify-between gap-2">
+            <span>{beli ? "Supplier" : "Pelanggan (kosongkan jika umum)"}</span>
+            {beli && bolehSupplier && !terkunci && (
+              <button
+                type="button"
+                onClick={() => bukaTambahSupplier()}
+                className="text-xs font-medium text-orange-700 hover:text-orange-800"
+              >
+                + Tambah supplier
+              </button>
+            )}
+          </div>
           {beli ? (
-            <CariNama daftar={pihak} nilai={pihakId} onPilih={setPihakId} kunci={terkunci} />
+            <CariNama
+              daftar={pihak}
+              nilai={pihakId}
+              onPilih={setPihakId}
+              onTambah={bolehSupplier && !terkunci ? bukaTambahSupplier : undefined}
+              kunci={terkunci}
+            />
           ) : (
             <select value={pihakId} onChange={(e) => setPihakId(e.target.value)} className="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2">
               <option value="">— Umum —</option>
@@ -1097,7 +1189,7 @@ export default function PesananForm({
               ))}
             </select>
           )}
-        </label>
+        </div>
       </div>
       {beli && (
         <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-3">
@@ -1480,6 +1572,79 @@ export default function PesananForm({
       {lihatFoto && createPortal(
         <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 p-4" onClick={() => setLihatFoto(null)}>
           <img src={lihatFoto} alt="Bukti stok" className="max-h-[90vh] max-w-full rounded-lg bg-white object-contain" />
+        </div>,
+        document.body
+      )}
+      {tambahSupplier && createPortal(
+        <div className="fixed inset-0 z-[80] flex items-end justify-center bg-black/40 p-3 sm:items-center sm:p-4">
+          <div className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-xl">
+            <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
+              <h3 className="font-semibold text-gray-900">Tambah supplier</h3>
+              <button type="button" onClick={() => setTambahSupplier(false)} className="inline-flex h-10 w-10 items-center justify-center text-2xl leading-none text-gray-900" aria-label="Tutup">&times;</button>
+            </div>
+            <div className="space-y-3 px-5 py-5">
+              {errorSupplier && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">{errorSupplier}</p>}
+              <label className="block text-sm text-gray-600">
+                Nama
+                <input
+                  value={namaSupplier}
+                  onChange={(e) => setNamaSupplier(e.target.value)}
+                  autoFocus
+                  className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2"
+                  placeholder="Nama supplier"
+                />
+              </label>
+              <label className="block text-sm text-gray-600">
+                CP (Contact Person)
+                <input
+                  value={cpSupplier}
+                  onChange={(e) => setCpSupplier(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2"
+                  placeholder="Nama contact person"
+                />
+              </label>
+              <label className="block text-sm text-gray-600">
+                Telepon
+                <input
+                  value={teleponSupplier}
+                  onChange={(e) => setTeleponSupplier(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2"
+                  placeholder="Telepon"
+                />
+              </label>
+              <label className="block text-sm text-gray-600">
+                Alamat
+                <input
+                  value={alamatSupplier}
+                  onChange={(e) => setAlamatSupplier(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2"
+                  placeholder="Alamat"
+                />
+              </label>
+              <label className="block text-sm text-gray-600">
+                Keterangan
+                <input
+                  value={ketSupplier}
+                  onChange={(e) => setKetSupplier(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2"
+                  placeholder="Spesialisasi toko, mis. elektrikal, besi"
+                />
+              </label>
+            </div>
+            <div className="flex justify-end gap-2 border-t border-gray-200 px-5 py-4">
+              <button type="button" onClick={() => setTambahSupplier(false)} className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700">
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => { void simpanSupplierBaru(); }}
+                disabled={savingSupplier || user?.latihan}
+                className="rounded-lg bg-orange-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+              >
+                {savingSupplier ? "Menyimpan..." : "Simpan"}
+              </button>
+            </div>
+          </div>
         </div>,
         document.body
       )}

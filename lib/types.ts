@@ -60,6 +60,7 @@ export type Supplier = {
   telepon: string | null;
   alamat: string | null;
   email: string | null;
+  cp: string | null;
   keterangan: string | null;
   aktif: boolean;
   created_at: string;

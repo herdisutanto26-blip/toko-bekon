@@ -9,6 +9,7 @@ import { db, rpc, semua } from "@/lib/api";
 import { supabase } from "@/lib/supabase";
 import { formatRp, todayIso } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
+import { urlFoto } from "@/lib/foto";
 
 type Kemasan = { satuan: string; harga_jual: number; konversi: number | null };
 
@@ -68,6 +69,7 @@ function daftarPilihan(item: ProdukRingkas): Pilihan[] {
 
 type Pihak = { id: string; nama: string; telepon?: string | null; alamat?: string | null };
 type CaraBayar = "kasir" | "transfer" | "tempo";
+type LampiranPb = { nama: string; tampil: string; produkId: string | null; jenis: string };
 
 const REKENING = [
   { kode: "1-1120", nama: "Bank BCA" },
@@ -115,6 +117,9 @@ export default function BarangForm({
   const [caraKirim, setCaraKirim] = useState<"diambil" | "dikirim">("diambil");
   const [namaSupir, setNamaSupir] = useState("");
   const [penerimaBekon, setPenerimaBekon] = useState("");
+  const [lampiranPb, setLampiranPb] = useState<LampiranPb[]>([]);
+  const [nomorPb, setNomorPb] = useState("");
+  const [lihatFoto, setLihatFoto] = useState<string | null>(null);
 
   useEffect(() => {
     const selesai = () => { delete document.body.dataset.cetak; };
@@ -202,50 +207,102 @@ export default function BarangForm({
     let batal = false;
     setSiap(false);
     if (!jual) {
-      db()
-        .from("pembelian")
-        .select("nomor_po,tanggal,supplier_id,catatan,dibayar,total,pembelian_item(produk_id,qty,satuan,konversi,harga_satuan)")
-        .eq("id", notaId)
-        .maybeSingle()
-        .then(({ data, error: err }) => {
-          if (batal) return;
-          if (err || !data) {
-            setError(err?.message || "Pembelian tidak ditemukan");
-            setSiap(true);
-            return;
-          }
-          const row = data as {
-            nomor_po: string;
-            tanggal: string;
-            supplier_id: string | null;
-            catatan: string | null;
-            dibayar: number;
-            total: number;
-            pembelian_item: { produk_id: string; qty: number; satuan: string | null; konversi: number | null; harga_satuan: number }[];
-          };
-          const item = row.pembelian_item ?? [];
-          const pakai: Record<string, number> = {};
-          for (const barisItem of item) {
-            const konv = Number(barisItem.konversi) > 0 ? Number(barisItem.konversi) : 1;
-            pakai[barisItem.produk_id] = (pakai[barisItem.produk_id] ?? 0) + Number(barisItem.qty) * konv;
-          }
-          const lunas = Number(row.dibayar) + 0.001 >= Number(row.total);
-          setNomorNota(row.nomor_po);
-          setTanggal(row.tanggal);
-          setPihakId(row.supplier_id ?? "");
-          setCatatan(row.catatan ?? "");
-          setDibayar(lunas ? "" : String(Math.round(Number(row.dibayar) || 0)));
-          setBaris(item.length > 0 ? item.map((barisItem, i) => ({
-            key: `awal-${i}`,
-            produk_id: barisItem.produk_id,
-            satuan: barisItem.satuan ?? "",
-            konversi: String(Number(barisItem.konversi) > 0 ? barisItem.konversi : 1),
-            qty: String(barisItem.qty),
-            harga: String(Math.round(Number(barisItem.harga_satuan) || 0)),
-          })) : [{ key: "1", produk_id: "", satuan: "", konversi: "1", qty: "1", harga: "" }]);
-          setCadangan(pakai);
+      (async () => {
+        const { data, error: err } = await db()
+          .from("pembelian")
+          .select("nomor_po,tanggal,supplier_id,catatan,dibayar,total,pembelian_item(produk_id,qty,satuan,konversi,harga_satuan)")
+          .eq("id", notaId)
+          .maybeSingle();
+        if (batal) return;
+        if (err || !data) {
+          setError(err?.message || "Pembelian tidak ditemukan");
           setSiap(true);
-        });
+          return;
+        }
+        const row = data as {
+          nomor_po: string;
+          tanggal: string;
+          supplier_id: string | null;
+          catatan: string | null;
+          dibayar: number;
+          total: number;
+          pembelian_item: { produk_id: string; qty: number; satuan: string | null; konversi: number | null; harga_satuan: number }[];
+        };
+        const item = row.pembelian_item ?? [];
+        const pakai: Record<string, number> = {};
+        for (const barisItem of item) {
+          const konv = Number(barisItem.konversi) > 0 ? Number(barisItem.konversi) : 1;
+          pakai[barisItem.produk_id] = (pakai[barisItem.produk_id] ?? 0) + Number(barisItem.qty) * konv;
+        }
+        const lunas = Number(row.dibayar) + 0.001 >= Number(row.total);
+        setNomorNota(row.nomor_po);
+        setTanggal(row.tanggal);
+        setPihakId(row.supplier_id ?? "");
+        setCatatan(row.catatan ?? "");
+        setDibayar(lunas ? "" : String(Math.round(Number(row.dibayar) || 0)));
+        setBaris(item.length > 0 ? item.map((barisItem, i) => ({
+          key: `awal-${i}`,
+          produk_id: barisItem.produk_id,
+          satuan: barisItem.satuan ?? "",
+          konversi: String(Number(barisItem.konversi) > 0 ? barisItem.konversi : 1),
+          qty: String(barisItem.qty),
+          harga: String(Math.round(Number(barisItem.harga_satuan) || 0)),
+        })) : [{ key: "1", produk_id: "", satuan: "", konversi: "1", qty: "1", harga: "" }]);
+        setCadangan(pakai);
+
+        let pb: { id: string; nomor_pb: string } | null = null;
+        const { data: po } = await db()
+          .from("pesanan_pembelian")
+          .select("id,nomor_pb")
+          .eq("pembelian_id", notaId)
+          .maybeSingle();
+        if (batal) return;
+        pb = po as { id: string; nomor_pb: string } | null;
+        if (!pb) {
+          const cocok = (row.catatan ?? "").match(/PB[\s-]*(\d{6})[\s-]*(\d+)/i);
+          if (cocok) {
+            const potong = `${cocok[1]}-${cocok[2]}`;
+            const { data: poCatatan } = await db()
+              .from("pesanan_pembelian")
+              .select("id,nomor_pb")
+              .ilike("nomor_pb", `%${potong}%`)
+              .limit(1)
+              .maybeSingle();
+            if (batal) return;
+            pb = poCatatan as { id: string; nomor_pb: string } | null;
+          }
+        }
+        if (!pb) {
+          setNomorPb("");
+          setLampiranPb([]);
+          setSiap(true);
+          return;
+        }
+        setNomorPb(pb.nomor_pb);
+        let lampiran = await db().from("lampiran_pb").select("nama,isi,produk_id,jenis").eq("pesanan_id", pb.id);
+        if (lampiran.error && /jenis/i.test(lampiran.error.message)) {
+          const ulang = await db().from("lampiran_pb").select("nama,isi,produk_id").eq("pesanan_id", pb.id);
+          lampiran = ulang as unknown as typeof lampiran;
+        }
+        if (batal) return;
+        if (lampiran.error) {
+          setLampiranPb([]);
+          setSiap(true);
+          return;
+        }
+        const semuaFoto = (lampiran.data ?? []) as { nama: string | null; isi: string; produk_id: string | null; jenis?: string | null }[];
+        setLampiranPb(
+          semuaFoto
+            .filter((itemFoto) => itemFoto.jenis == null || itemFoto.jenis === "nota" || itemFoto.jenis === "bayar" || itemFoto.jenis === "terima")
+            .map((itemFoto) => ({
+              nama: itemFoto.nama || "foto.jpg",
+              tampil: urlFoto(itemFoto.isi),
+              produkId: itemFoto.produk_id,
+              jenis: itemFoto.jenis ?? "nota",
+            }))
+        );
+        setSiap(true);
+      })();
       return () => { batal = true; };
     }
     db()
@@ -590,6 +647,45 @@ export default function BarangForm({
           <input value={catatan} onChange={(e) => setCatatan(e.target.value)} className="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2" />
         </label>
       </div>
+      {!jual && lampiranPb.length > 0 && (
+        <div className="mb-4 space-y-3 rounded-lg border border-gray-200 bg-gray-50 px-3 py-3">
+          <p className="text-sm font-medium text-gray-900">
+            Lampiran dari pesanan{nomorPb ? ` ${nomorPb}` : ""}
+          </p>
+          <p className="text-xs text-gray-600">Hanya lihat. Ubah foto di menu Pesanan Pembelian.</p>
+          {(["nota", "bayar", "terima"] as const).map((jenis) => {
+            const daftar = lampiranPb.filter((item) => item.jenis === jenis);
+            if (daftar.length === 0) return null;
+            const judul = jenis === "nota" ? "Nota / faktur" : jenis === "bayar" ? "Bukti bayar" : "Foto penerimaan";
+            return (
+              <div key={jenis}>
+                <p className="text-xs font-medium text-gray-700">{judul}</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {daftar.map((item, i) => {
+                    const namaBarang = item.produkId
+                      ? (produk.find((p) => p.id === item.produkId)?.nama ?? "Barang")
+                      : null;
+                    return (
+                      <button
+                        key={`${item.nama}-${i}`}
+                        type="button"
+                        onClick={() => setLihatFoto(item.tampil)}
+                        className="overflow-hidden rounded-lg border border-gray-200 bg-white"
+                        title={namaBarang ? `${judul}: ${namaBarang}` : judul}
+                      >
+                        <img src={item.tampil} alt={item.nama} className="h-24 w-24 object-cover" />
+                        {namaBarang && (
+                          <span className="block max-w-24 truncate px-1 py-0.5 text-[10px] text-gray-600">{namaBarang}</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
       <div className="flex items-center justify-between gap-3">
         <p className="font-semibold text-gray-800">Total {formatRp(grand)}</p>
         <div className="flex flex-wrap gap-2">
@@ -647,6 +743,12 @@ export default function BarangForm({
         pengirim={caraKirim === "dikirim" ? namaSupir.trim() : null}
         penerima={bekonPoId ? penerimaBekon : (pihak.find((p) => p.id === pihakId)?.nama || "Umum")}
       />
+      {lihatFoto && createPortal(
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 p-4" onClick={() => setLihatFoto(null)}>
+          <img src={lihatFoto} alt="Lampiran pembelian" className="max-h-[90vh] max-w-full rounded-lg bg-white object-contain" />
+        </div>,
+        document.body
+      )}
     </div>
   );
 }

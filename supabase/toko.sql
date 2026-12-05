@@ -39,6 +39,7 @@ create table if not exists toko.supplier (
   telepon text,
   alamat text,
   email text,
+  cp text,
   keterangan text,
   aktif boolean not null default true,
   created_at timestamptz not null default now()
