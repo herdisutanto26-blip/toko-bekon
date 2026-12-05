@@ -79,12 +79,16 @@ export default function PihakPage({ jenis }: { jenis: "pelanggan" | "supplier" }
 
   async function simpan() {
     if (!bolehUbah || !nama.trim()) return;
+    if (supplier && (!cp.trim() || !telepon.trim() || !alamat.trim())) {
+      setError("Untuk supplier, CP, telepon, dan alamat wajib diisi.");
+      return;
+    }
     const { error: err } = supplier
       ? await db().from("supplier").insert({
           nama: nama.trim(),
-          telepon: telepon.trim() || null,
-          alamat: alamat.trim() || null,
-          cp: cp.trim() || null,
+          telepon: telepon.trim(),
+          alamat: alamat.trim(),
+          cp: cp.trim(),
           keterangan: keterangan.trim() || null,
         })
       : await db().from("pelanggan").insert({
