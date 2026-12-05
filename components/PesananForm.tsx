@@ -443,6 +443,10 @@ export default function PesananForm({
   const [tolakProduk, setTolakProduk] = useState<Record<string, string>>({});
   const [info, setInfo] = useState("");
   const [ketStok, setKetStok] = useState<Record<string, string>>({});
+  const [alasanKembali, setAlasanKembali] = useState("");
+  const [mintaAlasanKembali, setMintaAlasanKembali] = useState(false);
+  const [teksAlasanKembali, setTeksAlasanKembali] = useState("");
+  const [errorAlasanKembali, setErrorAlasanKembali] = useState("");
 
   useEffect(() => {
     const selesai = () => { delete document.body.dataset.cetak; };
@@ -490,7 +494,8 @@ export default function PesananForm({
     if (!pesananId) return;
     let batal = false;
     setSiap(false);
-    const kolomBeli = "nomor_pb,tanggal,supplier_id,catatan,persetujuan,diajukan_oleh,disetujui_oleh,cara_bayar,jatuh_tempo,akun_kas,bayar_status,pesanan_pembelian_item(produk_id,qty,satuan,konversi,harga_satuan,stok_program,stok_fisik)";
+    const kolomBeli = "nomor_pb,tanggal,supplier_id,catatan,persetujuan,diajukan_oleh,disetujui_oleh,cara_bayar,jatuh_tempo,akun_kas,bayar_status,alasan_kembali,pesanan_pembelian_item(produk_id,qty,satuan,konversi,harga_satuan,stok_program,stok_fisik)";
+    const kolomBeliTanpaAlasan = "nomor_pb,tanggal,supplier_id,catatan,persetujuan,diajukan_oleh,disetujui_oleh,cara_bayar,jatuh_tempo,akun_kas,bayar_status,pesanan_pembelian_item(produk_id,qty,satuan,konversi,harga_satuan,stok_program,stok_fisik)";
     const kolomBeliLama = "nomor_pb,tanggal,supplier_id,catatan,persetujuan,diajukan_oleh,disetujui_oleh,pesanan_pembelian_item(produk_id,qty,satuan,konversi,harga_satuan,stok_program,stok_fisik)";
     const kolomJual = "nomor_so,tanggal,pelanggan_id,catatan,pesanan_penjualan_item(produk_id,qty,satuan,konversi,harga_satuan)";
     void (async () => {
@@ -499,6 +504,9 @@ export default function PesananForm({
         .select(beli ? kolomBeli : kolomJual)
         .eq("id", pesananId)
         .maybeSingle();
+      if (beli && hasil.error && /alasan_kembali/i.test(hasil.error.message)) {
+        hasil = await db().from("pesanan_pembelian").select(kolomBeliTanpaAlasan).eq("id", pesananId).maybeSingle();
+      }
       if (beli && hasil.error && /cara_bayar|bayar_status|jatuh_tempo|akun_kas/i.test(hasil.error.message)) {
         setInfo("Metode bayar belum dipasang. Jalankan file supabase/pb-cara-bayar.sql di SQL Editor proyek bekon-pro.");
         hasil = await db().from("pesanan_pembelian").select(kolomBeliLama).eq("id", pesananId).maybeSingle();
@@ -524,6 +532,7 @@ export default function PesananForm({
         jatuh_tempo?: string | null;
         akun_kas?: string | null;
         bayar_status?: BayarStatus | null;
+        alasan_kembali?: string | null;
         pesanan_penjualan_item?: { produk_id: string; qty: number; satuan: string | null; konversi: number | null; harga_satuan: number }[];
         pesanan_pembelian_item?: { produk_id: string; qty: number; satuan: string | null; konversi: number | null; harga_satuan: number; stok_program?: number | null; stok_fisik?: number | null }[];
       };
@@ -541,6 +550,7 @@ export default function PesananForm({
         setTempo(row.jatuh_tempo ?? "");
         setRekening(row.akun_kas === "1-1130" ? "1-1130" : "1-1120");
         setBayarStatus(row.bayar_status === "diajukan" || row.bayar_status === "lunas" ? row.bayar_status : "belum");
+        setAlasanKembali((row.alasan_kembali ?? "").trim());
       }
         setBaris(item.length > 0 ? item.map((barisItem, i) => ({
           key: `awal-${i}`,
@@ -1178,21 +1188,34 @@ export default function PesananForm({
     }
   }
 
+  function bukaKembalikan() {
+    setTeksAlasanKembali("");
+    setErrorAlasanKembali("");
+    setMintaAlasanKembali(true);
+  }
+
   async function kembalikan() {
     if (!idLokal) return;
-    const pesan = persetujuan === "disetujui"
-      ? bayarStatus !== "belum"
-        ? "Kembalikan pesanan ini ke pengisian? Persetujuan dan pengajuan bayar dibatalkan. Setelah direvisi, ajukan lagi."
-        : "Kembalikan pesanan ini ke pengisian? Persetujuan batal. Setelah direvisi, ajukan lagi ke kepala toko."
-      : "Kembalikan pengajuan ini ke pengisian? Setelah direvisi, ajukan lagi ke kepala toko.";
-    if (!window.confirm(pesan)) return;
+    const alasan = teksAlasanKembali.trim();
+    if (!alasan) {
+      setErrorAlasanKembali("Alasan penolakan wajib diisi");
+      return;
+    }
     setSaving(true);
     setError("");
+    setErrorAlasanKembali("");
     try {
-      await rpc("kembalikan_pesanan_pembelian", { id: idLokal, peran: user?.peran ?? "" });
+      await rpc("kembalikan_pesanan_pembelian", { id: idLokal, peran: user?.peran ?? "", alasan });
+      setMintaAlasanKembali(false);
       onTersimpan({ nomor: nomor || "Pesanan", persetujuan: "belum" });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal mengembalikan");
+      const pesan = err instanceof Error ? err.message : "Gagal mengembalikan";
+      if (/alasan_kembali|Alasan penolakan/i.test(pesan)) {
+        setErrorAlasanKembali(pesanError(pesan));
+      } else {
+        setError(pesanError(pesan));
+        setMintaAlasanKembali(false);
+      }
       setSaving(false);
     }
   }
@@ -1264,6 +1287,11 @@ export default function PesananForm({
           {persetujuan === "disetujui" && (kepala
             ? " Untuk revisi nama/qty/harga atau barang tidak dikirim, kembalikan ke pengisian."
             : " Untuk revisi barang yang tidak sesuai, minta kepala toko kembalikan ke pengisian.")}
+        </p>
+      )}
+      {beli && persetujuan === "belum" && alasanKembali && (
+        <p className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">
+          <span className="font-medium">Dikembalikan ke pengisian.</span> Alasan: {alasanKembali}
         </p>
       )}
       {error && <p className="text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2 mb-3">{error}</p>}
@@ -1653,7 +1681,7 @@ export default function PesananForm({
             Tutup
           </button>
           {beli && (persetujuan === "diajukan" || persetujuan === "disetujui") && kepala && (
-            <button type="button" onClick={kembalikan} disabled={saving || user?.latihan} className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 disabled:opacity-50">
+            <button type="button" onClick={bukaKembalikan} disabled={saving || user?.latihan || mintaAlasanKembali} className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 disabled:opacity-50">
               Kembalikan ke pengisian
             </button>
           )}
@@ -1685,6 +1713,53 @@ export default function PesananForm({
           )}
         </div>
       </div>
+      {mintaAlasanKembali && createPortal(
+        <div className="fixed inset-0 z-[80] flex items-end justify-center bg-black/40 p-3 sm:items-center sm:p-4">
+          <div className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-xl">
+            <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
+              <div>
+                <h3 className="font-semibold text-gray-900">Kembalikan ke pengisian</h3>
+                <p className="mt-1 text-xs text-gray-500">
+                  {persetujuan === "disetujui"
+                    ? bayarStatus !== "belum"
+                      ? "Persetujuan dan pengajuan bayar dibatalkan. Isi alasan supaya pengisi tahu yang harus direvisi."
+                      : "Persetujuan dibatalkan. Isi alasan supaya pengisi tahu yang harus direvisi."
+                    : "Pengajuan dikembalikan. Isi alasan supaya pengisi tahu yang harus direvisi."}
+                </p>
+              </div>
+              <button type="button" onClick={() => { setMintaAlasanKembali(false); setErrorAlasanKembali(""); }} className="inline-flex h-10 w-10 items-center justify-center text-2xl leading-none text-gray-900" aria-label="Tutup">&times;</button>
+            </div>
+            <div className="space-y-3 px-5 py-5">
+              {errorAlasanKembali && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">{errorAlasanKembali}</p>}
+              <label className="block text-sm text-gray-600">
+                Alasan penolakan <span className="text-red-600">*</span>
+                <textarea
+                  value={teksAlasanKembali}
+                  onChange={(e) => setTeksAlasanKembali(e.target.value)}
+                  rows={3}
+                  autoFocus
+                  className={`mt-1 w-full rounded-lg border px-3 py-2 ${!teksAlasanKembali.trim() ? "border-orange-400" : "border-gray-300"}`}
+                  placeholder="Contoh: qty salah, harga belum sesuai nota, ganti barang yang tidak dikirim"
+                />
+              </label>
+            </div>
+            <div className="flex justify-end gap-2 border-t border-gray-200 px-5 py-4">
+              <button type="button" onClick={() => { setMintaAlasanKembali(false); setErrorAlasanKembali(""); }} className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700">
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => { void kembalikan(); }}
+                disabled={saving || user?.latihan || !teksAlasanKembali.trim()}
+                className="rounded-lg bg-orange-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+              >
+                {saving ? "Mengembalikan..." : "Kembalikan"}
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
       {mintaPin && (
         <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
           <p className="w-full text-right text-xs text-gray-500">PIN hapus, bukan kata sandi masuk. Atur di Akses & Akun.</p>

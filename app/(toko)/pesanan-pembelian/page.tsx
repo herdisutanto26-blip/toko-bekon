@@ -16,6 +16,7 @@ type Pb = {
   persetujuan: "belum" | "diajukan" | "disetujui";
   cara_bayar?: "tunai" | "transfer" | "tempo" | null;
   bayar_status?: "belum" | "diajukan" | "lunas" | null;
+  alasan_kembali?: string | null;
   supplier: { nama: string } | null;
 };
 
@@ -42,6 +43,9 @@ function statusBaris(row: Pb, catatan: Record<string, CatatanPb>) {
   const c = catatan[row.id];
   if (c?.proses) return { judul: labelPersetujuan(row.persetujuan), detail: "Perubahan stok masih diproses", kelas: "text-amber-800" };
   if (c?.tolak && row.persetujuan === "belum") return { judul: "Stok ditolak", detail: c.alasan, kelas: "text-red-700" };
+  if (row.persetujuan === "belum" && (row.alasan_kembali ?? "").trim()) {
+    return { judul: "Dikembalikan", detail: (row.alasan_kembali ?? "").trim(), kelas: "text-red-700" };
+  }
   if (c?.perluUbah && row.persetujuan === "belum") return { judul: "Belum diajukan", detail: "Masih ada stok yang perlu diubah", kelas: "text-amber-800" };
   if (c?.siapAjukan) return { judul: "Belum diajukan", detail: "Stok sudah disetujui. Segera ajukan.", kelas: "text-amber-800" };
   if (row.persetujuan === "disetujui" && (row.cara_bayar === "tunai" || row.cara_bayar === "transfer")) {
@@ -114,7 +118,7 @@ export default function PesananPembelianPage() {
     setMemuat(true);
     let q = db()
       .from("pesanan_pembelian")
-      .select("id,nomor_pb,tanggal,total,persetujuan,cara_bayar,bayar_status,supplier(nama)")
+      .select("id,nomor_pb,tanggal,total,persetujuan,cara_bayar,bayar_status,alasan_kembali,supplier(nama)")
       .eq("status", "menunggu");
     if (dari) q = q.gte("tanggal", dari);
     if (sampai) q = q.lte("tanggal", sampai);
@@ -125,6 +129,17 @@ export default function PesananPembelianPage() {
         if (batal) return;
         let dataAkhir = data;
         let gagal = err;
+        if (gagal && /alasan_kembali/i.test(gagal.message)) {
+          let ulang = db()
+            .from("pesanan_pembelian")
+            .select("id,nomor_pb,tanggal,total,persetujuan,cara_bayar,bayar_status,supplier(nama)")
+            .eq("status", "menunggu");
+          if (dari) ulang = ulang.gte("tanggal", dari);
+          if (sampai) ulang = ulang.lte("tanggal", sampai);
+          const hasil = await ulang.order("tanggal", { ascending: false }).order("id").limit(dari || sampai ? 500 : 200);
+          dataAkhir = hasil.data as typeof data;
+          gagal = hasil.error;
+        }
         if (gagal && /cara_bayar|bayar_status/i.test(gagal.message)) {
           let ulang = db()
             .from("pesanan_pembelian")

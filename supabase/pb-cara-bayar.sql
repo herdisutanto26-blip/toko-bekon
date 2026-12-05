@@ -10,6 +10,7 @@ alter table toko.pesanan_pembelian add column if not exists bayar_status text no
 alter table toko.pesanan_pembelian add column if not exists dibayar_pada date;
 alter table toko.pesanan_pembelian add column if not exists diajukan_bayar_oleh text;
 alter table toko.pesanan_pembelian add column if not exists disetujui_bayar_oleh text;
+alter table toko.pesanan_pembelian add column if not exists alasan_kembali text;
 
 alter table toko.pesanan_pembelian drop constraint if exists pesanan_pembelian_cara_bayar_cek;
 alter table toko.pesanan_pembelian add constraint pesanan_pembelian_cara_bayar_cek
@@ -427,6 +428,7 @@ begin
   update toko.pesanan_pembelian
   set persetujuan = 'diajukan',
       diajukan_oleh = nullif(payload->>'diajukan_oleh', ''),
+      alasan_kembali = null,
       updated_at = now()
   where id = v_id;
   return v_id;
@@ -441,9 +443,13 @@ set search_path = toko, public
 as $$
 declare
   v_id uuid := nullif(payload->>'id', '')::uuid;
+  v_alasan text := btrim(coalesce(payload->>'alasan', ''));
 begin
   if coalesce(payload->>'peran', '') <> 'admin' then
     raise exception 'Hanya kepala toko yang bisa mengembalikan';
+  end if;
+  if v_alasan = '' then
+    raise exception 'Alasan penolakan wajib diisi';
   end if;
   update toko.pesanan_pembelian
   set persetujuan = 'belum',
@@ -452,6 +458,7 @@ begin
       dibayar_pada = null,
       diajukan_bayar_oleh = null,
       disetujui_bayar_oleh = null,
+      alasan_kembali = v_alasan,
       updated_at = now()
   where id = v_id
     and status = 'menunggu'
