@@ -694,11 +694,12 @@ export default function PesananForm({
       cp: cpSupplier.trim(),
       keterangan: ketSupplier.trim() || null,
     };
-    try {
+    const jaringan = (pesan: string) => /failed to fetch|networkerror|load failed|fetch failed|ERR_NETWORK/i.test(pesan);
+    async function tulis(ulang = false): Promise<{ data: unknown; error: { message: string } | null }> {
       let hasil: { data: unknown; error: { message: string } | null };
       if (editSupplierId) {
         hasil = await db().from("supplier").update(isi).eq("id", editSupplierId).select("id,nama,telepon,alamat,cp,keterangan").single();
-        if (hasil.error && /cp|keterangan/i.test(hasil.error.message)) {
+        if (hasil.error && /cp|keterangan/i.test(hasil.error.message) && !jaringan(hasil.error.message)) {
           hasil = await db()
             .from("supplier")
             .update({ nama: isi.nama, telepon: isi.telepon, alamat: isi.alamat })
@@ -708,7 +709,7 @@ export default function PesananForm({
         }
       } else {
         hasil = await db().from("supplier").insert(isi).select("id,nama,telepon,alamat,cp,keterangan").single();
-        if (hasil.error && /cp|keterangan/i.test(hasil.error.message)) {
+        if (hasil.error && /cp|keterangan/i.test(hasil.error.message) && !jaringan(hasil.error.message)) {
           hasil = await db()
             .from("supplier")
             .insert({ nama: isi.nama, telepon: isi.telepon, alamat: isi.alamat })
@@ -716,7 +717,16 @@ export default function PesananForm({
             .single();
         }
       }
+      if (hasil.error && jaringan(hasil.error.message) && !ulang) {
+        await new Promise((r) => setTimeout(r, 600));
+        return tulis(true);
+      }
+      return hasil;
+    }
+    try {
+      const hasil = await tulis();
       if (hasil.error) throw new Error(pesanError(hasil.error.message));
+      if (!hasil.data) throw new Error("Supplier gagal disimpan");
       const tersimpan = {
         ...(hasil.data as Pihak),
         cp: (hasil.data as Pihak).cp ?? isi.cp,
@@ -734,7 +744,8 @@ export default function PesananForm({
       setError("");
       setInfo(editSupplierId ? "Data supplier dilengkapi dan tersimpan di daftar supplier." : "Supplier baru tersimpan di daftar supplier.");
     } catch (err) {
-      setErrorSupplier(err instanceof Error ? err.message : "Supplier gagal disimpan");
+      const mentah = err instanceof Error ? err.message : "Supplier gagal disimpan";
+      setErrorSupplier(pesanError(mentah));
     } finally {
       setSavingSupplier(false);
     }

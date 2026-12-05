@@ -46,6 +46,9 @@ export function sisaTagihan(grand: number, dibayar: number, retur: number) {
 }
 
 export function pesanError(message: string) {
+  if (/failed to fetch|networkerror|load failed|fetch failed|ERR_NETWORK|internet|offline/i.test(message)) {
+    return "Koneksi ke server putus. Cek internet, lalu simpan lagi.";
+  }
   if (/PGRST106|Invalid schema|schema must be/i.test(message)) {
     return "Skema toko belum dibuka di Supabase. Jalankan file supabase/toko.sql, lalu tambahkan toko di Exposed schemas.";
   }
