@@ -179,7 +179,7 @@ export async function muatRingkasHargaBeli(produkIds: string[]): Promise<Record<
   return kosong;
 }
 
-/** Saran harga jual kompetitif Serang: margin per kategori, tidak menyarankan turun di bawah jual sekarang. */
+/** Saran harga jual dari harga beli terbaru: harga PB yang diajukan, atau beli terakhir bila harga PB belum diisi. */
 export function saranHargaJual(opsi: {
   hargaPb: number;
   beliMin: number | null;
@@ -192,12 +192,9 @@ export function saranHargaJual(opsi: {
 }) {
   const band: TargetMargin = targetMarginKategori(opsi.namaKategori, opsi.namaProduk);
   const margin = opsi.margin ?? band.target;
-  const acuan = Math.max(
-    0,
-    opsi.hargaPb || 0,
-    opsi.beliMax ?? 0,
-    opsi.beliTerakhir ?? 0
-  );
+  const acuan = opsi.hargaPb > 0
+    ? opsi.hargaPb
+    : (opsi.beliTerakhir != null && opsi.beliTerakhir > 0 ? opsi.beliTerakhir : 0);
   const jual = opsi.hargaJualSekarang;
   if (acuan <= 0) {
     return {
@@ -213,8 +210,7 @@ export function saranHargaJual(opsi: {
   const lantai = bulatHargaJual(acuan * (1 + band.min));
   const target = bulatHargaJual(acuan * (1 + margin));
   const atap = bulatHargaJual(acuan * (1 + band.max));
-  // Jangan sarankan lebih murah dari jual sekarang; naikkan jika modal baru bikin margin tipis.
-  const saran = Math.max(jual > 0 ? jual : 0, target);
+  const saran = target;
   const markupJual = jual > 0 ? (jual - acuan) / acuan : null;
   let catatan = `${band.label} · target +${Math.round(margin * 100)}% (kisaran kompetitif +${Math.round(band.min * 100)}–${Math.round(band.max * 100)}%)`;
   if (opsi.hargaPb > 0 && opsi.beliMax != null && opsi.hargaPb > opsi.beliMax * 1.15) {
@@ -227,5 +223,6 @@ export function saranHargaJual(opsi: {
   } else if (saran > jual && jual > 0) {
     catatan += " · saran naikkan jual agar margin aman";
   }
+  if (jual > 0 && saran < jual) catatan += " · saran mengikuti harga beli terbaru";
   return { acuan, saran, margin, band, lantai, atap, catatan };
 }

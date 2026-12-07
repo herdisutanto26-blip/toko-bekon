@@ -83,6 +83,7 @@ export default function BarangForm({
   saluran = "backoffice",
   onTersimpan,
   onBatal,
+  onHilang,
 }: {
   mode: "jual" | "beli";
   tanpaKartu?: boolean;
@@ -90,6 +91,7 @@ export default function BarangForm({
   saluran?: "kasir" | "backoffice";
   onTersimpan?: (hasil: { nomor: string; id: string; cetak: boolean; uang?: number }) => void;
   onBatal?: () => void;
+  onHilang?: () => void;
 }) {
   const router = useRouter();
   const { user } = useAuth();
@@ -114,6 +116,8 @@ export default function BarangForm({
   const [cadangan, setCadangan] = useState<Record<string, number>>({});
   const [menuCetak, setMenuCetak] = useState(false);
   const [bekonPoId, setBekonPoId] = useState<string | null>(null);
+  const hilangRef = useRef(onHilang);
+  hilangRef.current = onHilang;
   const [caraKirim, setCaraKirim] = useState<"diambil" | "dikirim">("diambil");
   const [namaSupir, setNamaSupir] = useState("");
   const [penerimaBekon, setPenerimaBekon] = useState("");
@@ -313,6 +317,10 @@ export default function BarangForm({
       .then(async ({ data, error: err }) => {
         if (batal) return;
         if (err || !data) {
+          if (!err && hilangRef.current) {
+            hilangRef.current();
+            return;
+          }
           setError(err?.message || "Nota tidak ditemukan");
           setSiap(true);
           return;

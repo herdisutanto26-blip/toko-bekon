@@ -6,8 +6,10 @@ import { useEffect, useState } from "react";
 import BarangForm from "@/components/BarangForm";
 import { PilihBuku, type Buku } from "@/components/PilihBuku";
 import SaringTanggal from "@/components/SaringTanggal";
-import { db } from "@/lib/api";
+import { db, hashPin } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { formatRp, labelProyek, pesanError, sisaTagihan } from "@/lib/format";
+import { supabase } from "@/lib/supabase";
 
 type Row = {
   id: string;
@@ -149,6 +151,7 @@ async function ambilPenjualan(buku: Buku, kata: string, dari: string, sampai: st
 
 export default function PenjualanPage() {
   const router = useRouter();
+  const { user } = useAuth();
   const [rows, setRows] = useState<Row[]>([]);
   const [jumlah, setJumlah] = useState(0);
   const [buku, setBuku] = useState<Buku>("kasir");
@@ -158,7 +161,14 @@ export default function PenjualanPage() {
   const [tambah, setTambah] = useState(false);
   const [ubahId, setUbahId] = useState<string | null>(null);
   const [pesan, setPesan] = useState("");
+  const [info, setInfo] = useState("");
+  const [batalId, setBatalId] = useState("");
+  const [pinTarget, setPinTarget] = useState<Row | null>(null);
+  const [pinMode, setPinMode] = useState<"batal" | "pesanan">("batal");
+  const [pin, setPin] = useState("");
+  const [pinError, setPinError] = useState("");
   const [segar, setSegar] = useState(0);
+  const bolehBatal = user?.peran === "admin";
   const [dari, setDari] = useState("");
   const [sampai, setSampai] = useState("");
 
@@ -211,6 +221,52 @@ export default function PenjualanPage() {
     };
   }, [buku, cari, dari, sampai, segar]);
 
+  function mintaPin(row: Row, mode: "batal" | "pesanan") {
+    if (!bolehBatal || user?.latihan) return;
+    setPin("");
+    setPinError("");
+    setPinMode(mode);
+    setPinTarget(row);
+  }
+
+  async function batalkan() {
+    if (!pinTarget || !user || user.latihan || batalId) return;
+    if (!pin.trim()) {
+      setPinError("PIN wajib diisi");
+      return;
+    }
+    setBatalId(pinTarget.id);
+    setPinError("");
+    setError("");
+    setInfo("");
+    try {
+      const pinHash = await hashPin(pin.trim());
+      const cek = await db().from("pengguna").select("pin_hapus_hash").eq("id", user.id).eq("peran", "admin").maybeSingle();
+      if (cek.error) throw new Error(cek.error.message);
+      const tersimpan = (cek.data as { pin_hapus_hash?: string | null } | null)?.pin_hapus_hash;
+      if (!tersimpan) throw new Error("PIN hapus belum diatur. Atur di menu Akses & Akun.");
+      if (tersimpan !== pinHash) throw new Error("PIN salah");
+      const { data, error: err } = await supabase.rpc("batal_nota_bekon", {
+        p_penjualan_id: pinTarget.id,
+        p_pengguna_id: user.id,
+        p_pin_hash: pinHash,
+        p_tujuan: pinMode,
+      });
+      if (err) throw new Error(err.message);
+      const nomor = data || pinTarget.nomor_nota;
+      setInfo(pinMode === "pesanan"
+        ? `${nomor} dikembalikan ke pesanan. Buka Pesanan Penjualan, buku Bekon. Isinya mengikuti revisi terbaru di Bekon Pro. Kalau revisinya belum disetujui, pesanan muncul setelah disetujui.`
+        : `${nomor} dibatalkan. Stok dan piutang nota itu sudah dikembalikan.`);
+      setUbahId(null);
+      setPin("");
+      setPinTarget(null);
+    } catch (err) {
+      setPinError(pesanError(err instanceof Error ? err.message : "Gagal membatalkan"));
+    } finally {
+      setBatalId("");
+    }
+  }
+
   const kata = cari.trim().toLowerCase();
   const daftar = rows.map((r) => ({
           id: r.id,
@@ -246,10 +302,11 @@ export default function PenjualanPage() {
       />
       {buku === "bekon" && (
         <p className="mb-4 text-sm text-gray-500">
-          Nota Bekon dibuat dari pesanan yang sudah dicek di menu Pesanan Penjualan, lalu dikelompokkan per proyek.
+          Mundur ke pesanan bila Bekon Pro masih merevisi jumlah atau tambahan. Batalkan bila pesanan di Bekon Pro sudah dihapus atau tidak jadi. Keduanya mengembalikan stok dan menghapus piutang nota, dan wajib PIN hapus.
         </p>
       )}
       {pesan && <p className="mb-3 rounded-lg bg-green-50 px-3 py-2 text-sm text-green-700">Tersimpan: {pesan}</p>}
+      {info && <p className="mb-3 rounded-lg bg-green-50 px-3 py-2 text-sm text-green-700">{info}</p>}
       <div className="mb-4 flex flex-wrap items-end gap-3">
         <input
           type="text"
@@ -279,7 +336,11 @@ export default function PenjualanPage() {
             <DaftarBekon
               rows={rows}
               kosong={kata || dari || sampai ? "Tidak ada nota pada saringan ini" : undefined}
-              onPilih={(id) => { setPesan(""); setTambah(false); setUbahId(id); }}
+              onPilih={(id) => { setPesan(""); setInfo(""); setTambah(false); setUbahId(id); }}
+              onMundur={bolehBatal ? (row) => mintaPin(row, "pesanan") : undefined}
+              onBatal={bolehBatal ? (row) => mintaPin(row, "batal") : undefined}
+              batalId={batalId}
+              batalNonaktif={Boolean(user?.latihan)}
             />
           ) : (
             <Daftar
@@ -318,6 +379,38 @@ export default function PenjualanPage() {
           </div>
         </div>
       )}
+      {pinTarget && (
+        <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/40 p-3 sm:items-center sm:p-4">
+          <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl">
+            <h2 className="font-semibold text-gray-900">{pinMode === "pesanan" ? "Mundur ke pesanan" : "Batalkan"} {pinTarget.nomor_nota}</h2>
+            <p className="mt-2 text-sm text-gray-600">
+              {pinMode === "pesanan"
+                ? "Nota dihapus, stok dan piutang kembali. Pesanan muncul lagi di Pesanan Penjualan dengan jumlah dan barang terbaru dari Bekon Pro. Setelah dicek, masukkan lagi ke penjualan."
+                : "Stok dikembalikan dan piutang nota ini dihapus. Pakai ini bila pesanan di Bekon Pro sudah dihapus atau tidak jadi."}
+            </p>
+            <p className="mt-3 text-xs text-gray-500">PIN hapus, bukan kata sandi masuk. Atur di Akses & Akun.</p>
+            {pinError && <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{pinError}</p>}
+            <input
+              type="password"
+              value={pin}
+              onChange={(e) => setPin(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void batalkan(); } }}
+              autoFocus
+              autoComplete="off"
+              placeholder="PIN hapus"
+              className="mt-2 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
+            />
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" onClick={() => { if (!batalId) { setPinTarget(null); setPin(""); setPinError(""); } }} disabled={Boolean(batalId)} className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 disabled:opacity-50">
+                Batal
+              </button>
+              <button type="button" onClick={() => { void batalkan(); }} disabled={Boolean(batalId) || !pin.trim() || user?.latihan} className={`rounded-lg px-3 py-2 text-sm font-medium text-white disabled:opacity-50 ${pinMode === "pesanan" ? "bg-orange-600" : "bg-red-600"}`}>
+                {batalId ? "Memproses..." : pinMode === "pesanan" ? "Mundur ke pesanan" : "Batalkan nota"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {ubahId && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-3 sm:items-center sm:p-4">
           <div className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
@@ -332,6 +425,11 @@ export default function PenjualanPage() {
                 tanpaKartu
                 saluran={rows.some((row) => row.id === ubahId && (row.nomor_nota.includes("/KSR/") || row.nomor_nota.startsWith("KSR-"))) ? "kasir" : "backoffice"}
                 notaId={ubahId}
+                onHilang={() => {
+                  setUbahId(null);
+                  setInfo("Nota ini sudah tidak ada. Kalau tadi dibatalkan atau dimundurkan, stok dan piutangnya sudah dikembalikan. Daftar dimuat ulang.");
+                  muat();
+                }}
                 onBatal={() => setUbahId(null)}
                 onTersimpan={(hasil) => {
                   setUbahId(null);
@@ -409,7 +507,23 @@ export function Daftar({
   );
 }
 
-function DaftarBekon({ rows, onPilih, kosong }: { rows: Row[]; onPilih: (id: string) => void; kosong?: string }) {
+function DaftarBekon({
+  rows,
+  onPilih,
+  onMundur,
+  onBatal,
+  batalId,
+  batalNonaktif,
+  kosong,
+}: {
+  rows: Row[];
+  onPilih: (id: string) => void;
+  onMundur?: (row: Row) => void;
+  onBatal?: (row: Row) => void;
+  batalId?: string;
+  batalNonaktif?: boolean;
+  kosong?: string;
+}) {
   if (rows.length === 0) {
     return <div className="bg-white rounded-xl border border-gray-200 p-8 text-center text-gray-400">{kosong ?? "Belum ada nota penjualan Bekon"}</div>;
   }
@@ -423,13 +537,39 @@ function DaftarBekon({ rows, onPilih, kosong }: { rows: Row[]; onPilih: (id: str
           </div>
           <div className="overflow-hidden rounded-lg border border-gray-200 bg-white">
             {grup.map((row) => (
-              <button key={row.id} type="button" onClick={() => onPilih(row.id)} className="flex w-full items-center justify-between gap-3 border-t border-gray-100 px-4 py-3 text-left text-sm first:border-t-0 hover:bg-gray-50">
-                <span>
-                  <span className="font-medium text-merek-biru-tua">{row.nomor_nota}</span>
-                  <span className="ml-2 text-gray-500">{row.tanggal}{row.jatuh_tempo ? ` · tempo ${row.jatuh_tempo}` : ""}</span>
-                </span>
-                <span className="text-gray-800">{formatRp(row.grand_total)} · sisa {formatRp(sisaNota(row))}</span>
-              </button>
+              <div key={row.id} className="flex items-center gap-2 border-t border-gray-100 px-4 py-3 first:border-t-0 hover:bg-gray-50">
+                <button type="button" onClick={() => onPilih(row.id)} className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left text-sm">
+                  <span>
+                    <span className="font-medium text-merek-biru-tua">{row.nomor_nota}</span>
+                    <span className="ml-2 text-gray-500">{row.tanggal}{row.jatuh_tempo ? ` · tempo ${row.jatuh_tempo}` : ""}</span>
+                  </span>
+                  <span className="text-gray-800">{formatRp(row.grand_total)} · sisa {formatRp(sisaNota(row))}</span>
+                </button>
+                {(onMundur || onBatal) && (
+                  <span className="flex shrink-0 gap-1.5">
+                    {onMundur && (
+                      <button
+                        type="button"
+                        disabled={batalNonaktif || batalId === row.id}
+                        onClick={() => onMundur(row)}
+                        className="rounded-lg border border-orange-300 bg-orange-50 px-2.5 py-1.5 text-xs font-medium text-orange-950 hover:bg-orange-100 disabled:opacity-50"
+                      >
+                        Mundur ke pesanan
+                      </button>
+                    )}
+                    {onBatal && (
+                      <button
+                        type="button"
+                        disabled={batalNonaktif || batalId === row.id}
+                        onClick={() => onBatal(row)}
+                        className="rounded-lg border border-gray-300 px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:bg-white disabled:opacity-50"
+                      >
+                        Batalkan
+                      </button>
+                    )}
+                  </span>
+                )}
+              </div>
             ))}
           </div>
         </section>
