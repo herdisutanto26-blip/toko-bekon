@@ -14,11 +14,27 @@ export function formatRp(n: number) {
 }
 
 /**
+ * Titik di tampilan "Rp 12.345" adalah pemisah ribuan.
+ * Grup terakhir boleh bukan 3 angka: kasir menambah ("5.0000") atau menghapus ("28.00").
+ * Tanpa awalan Rp, "2.8" / "3918.5" tetap desimal — itu format state, bukan tampilan.
+ */
+function angkaRibuan(mentah: string, dariTampilan: boolean) {
+  if (!/^\d{1,3}(\.\d+)+$/.test(mentah)) return null;
+  const bagian = mentah.split(".");
+  if (bagian.slice(1, -1).some((grup) => grup.length !== 3)) return null;
+  const terakhir = bagian[bagian.length - 1];
+  if (terakhir.length < 3 && !dariTampilan) return null;
+  return Number(bagian.join(""));
+}
+
+/**
  * Hasil string angka untuk state (titik desimal), siap Number().
  * Contoh masuk: "Rp 3.918,5" / "3918,50" / "3918.5" → "3918.5"
+ * Ketik lanjutan: "Rp 2.800" + 0 → "Rp 2.8000" → "28000"
  * Draf koma: "3918," tetap "3918," supaya bisa lanjut ketik sen.
  */
 export function parseUang(teks: string) {
+  const dariTampilan = /^\s*Rp\b/i.test(teks);
   const mentah = teks.trim().replace(/^Rp\s*/i, "");
   if (!mentah) return "";
 
@@ -29,13 +45,13 @@ export function parseUang(teks: string) {
   }
 
   let n: number;
+  const ribuan = angkaRibuan(mentah, dariTampilan);
   if (mentah.includes(",")) {
     // Format id-ID: 3.918,50 atau 3918,5
     const [kiri, kanan = ""] = mentah.replace(/\./g, "").split(",");
     n = Number(`${kiri || "0"}.${kanan.slice(0, 2)}`);
-  } else if (/^\d{1,3}(\.\d{3})+$/.test(mentah)) {
-    // Hanya pemisah ribuan: 3.918.000
-    n = Number(mentah.replace(/\./g, ""));
+  } else if (ribuan != null) {
+    n = ribuan;
   } else if (/^-?\d+(\.\d+)?$/.test(mentah)) {
     n = Number(mentah);
   } else {
