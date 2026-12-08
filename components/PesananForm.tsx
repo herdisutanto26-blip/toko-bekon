@@ -30,13 +30,20 @@ type ProdukRingkas = {
   kemasan: Kemasan[] | null;
   kategori: { nama: string } | null;
 };
+type BarisRevisi = {
+  kemasanId: string | null;
+  satuan: string;
+  konversi: number;
+  dasar: boolean;
+  hargaLama: number;
+  hargaBaru: string;
+};
 type RevisiJual = {
   produkId: string;
   nama: string;
-  satuan: string;
-  kemasanId: string | null;
-  hargaLama: number;
-  hargaBaru: string;
+  satuanStok: string;
+  satuanPesanan: string;
+  baris: BarisRevisi[];
   saran: number | null;
   lantai: number | null;
   atap: number | null;
@@ -72,6 +79,28 @@ function barisKosong(key: string): Baris {
 
 function teksAngka(nilai: number) {
   return new Intl.NumberFormat("id-ID", { maximumFractionDigits: 2 }).format(nilai);
+}
+
+function teksKonversi(satuan: string, konversi: number, satuanStok: string) {
+  const stok = satuanStok || "satuan stok";
+  const nama = satuan || "satuan";
+  const konv = konversi > 0 ? konversi : 1;
+  const angka = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 4 });
+  if (nama.toLowerCase() === stok.toLowerCase() && Math.abs(konv - 1) < 0.000001) {
+    return `1 ${nama} = 1 stok gudang`;
+  }
+  return `1 ${nama} = ${angka.format(konv)} ${stok} · 1 ${stok} = ${angka.format(1 / konv)} ${nama}`;
+}
+
+function hargaIkutKonversi(sumber: BarisRevisi, target: BarisRevisi) {
+  const harga = angkaUang(sumber.hargaBaru);
+  if (!(harga > 0) || !(sumber.konversi > 0) || !(target.konversi > 0)) return null;
+  return Math.round((harga / sumber.konversi) * target.konversi);
+}
+
+function kemasanDasar(k: Kemasan, satuanStok: string) {
+  const konv = k.konversi == null || Number(k.konversi) === 0 ? 1 : Number(k.konversi);
+  return satuanStok !== "" && k.satuan.toLowerCase() === satuanStok.toLowerCase() && Math.abs(konv - 1) < 0.000001;
 }
 
 function samaStok(a: number, b: number) {
@@ -935,28 +964,73 @@ export default function PesananForm({
     const item = produk.find((p) => p.id === b.produk_id);
     if (!item) return;
     const ringkas = ringkasFrekuensi(b);
-    const kemasanCocok = (item.kemasan ?? []).find((k) => k.satuan === b.satuan)
-      ?? (item.kemasan ?? []).find((k) => k.satuan.toLowerCase() === (item.satuan?.nama || "").toLowerCase() && (k.konversi == null || Number(k.konversi) === 1))
-      ?? null;
+    const satuanStok = item.satuan?.nama || "";
+    const satuanPesanan = b.satuan || satuanStok || "satuan";
+    const hargaPesanan = ringkas?.saranJual.saran ?? ringkas?.jualSekarang ?? hargaJualBaris(b) ?? 0;
+    const daftar = [...(item.kemasan ?? [])];
+    const adaDasar = daftar.some((k) => kemasanDasar(k, satuanStok));
+    if (satuanStok && !adaDasar) {
+      daftar.push({ satuan: satuanStok, harga_jual: Number(item.harga_jual), konversi: 1 });
+    }
+    const baris: BarisRevisi[] = (daftar.length > 0 ? daftar : [{
+      satuan: satuanPesanan,
+      harga_jual: Number(item.harga_jual),
+      konversi: 1,
+    }]).map((k) => {
+      const konversi = Number(k.konversi) > 0 ? Number(k.konversi) : 1;
+      const dasar = kemasanDasar({ ...k, konversi }, satuanStok) || (daftar.length === 0 && konversi === 1);
+      const pesanan = k.satuan.toLowerCase() === satuanPesanan.toLowerCase();
+      const hargaLama = pesanan
+        ? (ringkas?.jualSekarang ?? (Number(k.harga_jual) || Number(item.harga_jual)))
+        : (dasar ? (Number(k.harga_jual) || Number(item.harga_jual)) : Number(k.harga_jual));
+      return {
+        kemasanId: k.id ?? null,
+        satuan: k.satuan,
+        konversi,
+        dasar,
+        hargaLama,
+        hargaBaru: String(pesanan ? hargaPesanan : hargaLama),
+      };
+    }).sort((a, b) => {
+      const pa = a.satuan.toLowerCase() === satuanPesanan.toLowerCase() ? 0 : 1;
+      const pb = b.satuan.toLowerCase() === satuanPesanan.toLowerCase() ? 0 : 1;
+      return pa - pb || Number(b.dasar) - Number(a.dasar) || b.konversi - a.konversi;
+    });
     setErrorRevisiJual("");
     setRevisiJual({
       produkId: item.id,
       nama: item.nama,
-      satuan: b.satuan || item.satuan?.nama || "satuan",
-      kemasanId: kemasanCocok?.id ?? null,
-      hargaLama: ringkas?.jualSekarang ?? hargaJualBaris(b),
-      hargaBaru: String(ringkas?.saranJual.saran ?? ringkas?.jualSekarang ?? hargaJualBaris(b) ?? 0),
+      satuanStok,
+      satuanPesanan,
+      baris,
       saran: ringkas?.saranJual.saran ?? null,
       lantai: ringkas?.saranJual.lantai ?? null,
       atap: ringkas?.saranJual.atap ?? null,
     });
   }
 
+  function sesuaikanSatuanLain() {
+    setRevisiJual((r) => {
+      if (!r) return r;
+      const sumber = r.baris.find((b) => b.satuan.toLowerCase() === r.satuanPesanan.toLowerCase()) ?? r.baris[0];
+      if (!sumber) return r;
+      return {
+        ...r,
+        baris: r.baris.map((b) => {
+          if (b.kemasanId === sumber.kemasanId && b.satuan === sumber.satuan) return b;
+          const ikut = hargaIkutKonversi(sumber, b);
+          return ikut == null ? b : { ...b, hargaBaru: String(ikut) };
+        }),
+      };
+    });
+  }
+
   async function simpanRevisiJual() {
     if (!revisiJual || user?.latihan) return;
-    const angka = angkaUang(revisiJual.hargaBaru);
-    if (angka <= 0) {
-      setErrorRevisiJual("Isi harga jual yang valid.");
+    const angkaBaris = revisiJual.baris.map((b) => ({ ...b, angka: angkaUang(b.hargaBaru) }));
+    const kosong = angkaBaris.find((b) => !(b.angka > 0));
+    if (kosong) {
+      setErrorRevisiJual(`Isi harga jual satuan ${kosong.satuan}.`);
       return;
     }
     const item = produk.find((p) => p.id === revisiJual.produkId);
@@ -967,52 +1041,46 @@ export default function PesananForm({
     setMenyimpanJual(true);
     setErrorRevisiJual("");
     try {
-      const satuanStok = (item.satuan?.nama || "").toLowerCase();
-      const kemasan = revisiJual.kemasanId
-        ? (item.kemasan ?? []).find((k) => k.id === revisiJual.kemasanId) ?? null
-        : null;
-      const kemasanDasar = (item.kemasan ?? []).filter(
-        (k) => k.satuan.toLowerCase() === satuanStok && (k.konversi == null || Number(k.konversi) === 1)
-      );
-      if (kemasan?.id) {
-        const { error } = await db().from("produk_kemasan").update({ harga_jual: angka }).eq("id", kemasan.id);
-        if (error) throw new Error(pesanError(error.message));
-        const dasar = kemasan.satuan.toLowerCase() === satuanStok && (kemasan.konversi == null || Number(kemasan.konversi) === 1);
-        if (dasar) {
-          const { error: errProduk } = await db()
-            .from("produk")
-            .update({ harga_jual: angka, updated_at: new Date().toISOString() })
-            .eq("id", item.id);
-          if (errProduk) throw new Error(pesanError(errProduk.message));
+      let hargaUtama: number | null = null;
+      for (const b of angkaBaris) {
+        if (b.kemasanId) {
+          const { error } = await db().from("produk_kemasan").update({ harga_jual: b.angka }).eq("id", b.kemasanId);
+          if (error) throw new Error(pesanError(error.message));
         }
-      } else {
+        if (b.dasar) hargaUtama = b.angka;
+      }
+      if (hargaUtama == null && angkaBaris.every((b) => !b.kemasanId)) hargaUtama = angkaBaris[0]?.angka ?? null;
+      if (hargaUtama != null) {
         const { error } = await db()
           .from("produk")
-          .update({ harga_jual: angka, updated_at: new Date().toISOString() })
+          .update({ harga_jual: hargaUtama, updated_at: new Date().toISOString() })
           .eq("id", item.id);
         if (error) throw new Error(pesanError(error.message));
-        if (kemasanDasar.length === 1 && kemasanDasar[0].id) {
-          const { error: errKemasan } = await db()
-            .from("produk_kemasan")
-            .update({ harga_jual: angka })
-            .eq("id", kemasanDasar[0].id);
-          if (errKemasan) throw new Error(pesanError(errKemasan.message));
+        const dasarTanpaId = angkaBaris.find((b) => b.dasar && !b.kemasanId);
+        if (dasarTanpaId) {
+          const kemasanUtama = (item.kemasan ?? []).filter((k) => kemasanDasar(k, item.satuan?.nama || ""));
+          if (kemasanUtama.length === 1 && kemasanUtama[0].id) {
+            const { error: errKemasan } = await db()
+              .from("produk_kemasan")
+              .update({ harga_jual: dasarTanpaId.angka })
+              .eq("id", kemasanUtama[0].id);
+            if (errKemasan) throw new Error(pesanError(errKemasan.message));
+            dasarTanpaId.kemasanId = kemasanUtama[0].id;
+          }
         }
       }
       setProduk((daftar) =>
         daftar.map((p) => {
           if (p.id !== item.id) return p;
           const kemasanBaru = (p.kemasan ?? []).map((k) => {
-            if (kemasan?.id && k.id === kemasan.id) return { ...k, harga_jual: angka };
-            if (!kemasan && kemasanDasar.length === 1 && k.id === kemasanDasar[0].id) return { ...k, harga_jual: angka };
-            return k;
+            const cocok = angkaBaris.find((b) => b.kemasanId && b.kemasanId === k.id);
+            return cocok ? { ...k, harga_jual: cocok.angka } : k;
           });
-          const ubahUtama = !kemasan
-            || (kemasan.satuan.toLowerCase() === satuanStok && (kemasan.konversi == null || Number(kemasan.konversi) === 1));
-          return { ...p, harga_jual: ubahUtama ? angka : p.harga_jual, kemasan: kemasanBaru };
+          return { ...p, harga_jual: hargaUtama ?? p.harga_jual, kemasan: kemasanBaru };
         })
       );
-      setInfo(`Harga jual ${item.nama} (${revisiJual.satuan}) diubah ke ${formatRp(angka)}.`);
+      const ringkasHarga = angkaBaris.map((b) => `${b.satuan} ${formatRp(b.angka)}`).join(", ");
+      setInfo(`Harga jual ${item.nama} diubah: ${ringkasHarga}.`);
       setRevisiJual(null);
     } catch (e) {
       setErrorRevisiJual(e instanceof Error ? e.message : "Gagal menyimpan harga jual.");
@@ -2513,47 +2581,90 @@ export default function PesananForm({
       )}
       {revisiJual && createPortal(
         <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/40 p-3 sm:items-center sm:p-4">
-          <div className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-xl">
+          <div className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
             <div className="flex items-start justify-between border-b border-gray-200 px-5 py-4">
               <div>
                 <h3 className="font-semibold text-gray-900">Revisi harga jual</h3>
                 <p className="mt-1 text-sm text-gray-800">{revisiJual.nama}</p>
-                <p className="text-xs text-gray-500">Satuan {revisiJual.satuan} · langsung tersimpan ke master produk</p>
+                <p className="text-xs text-gray-500">
+                  Bahan yang sama, stok gudang di {revisiJual.satuanStok || "satuan stok"}. Ubah harga tiap kemasan. Langsung tersimpan ke master produk.
+                </p>
               </div>
               <button type="button" onClick={() => setRevisiJual(null)} className="inline-flex h-10 w-10 items-center justify-center text-2xl leading-none text-gray-900" aria-label="Tutup">&times;</button>
             </div>
-            <div className="space-y-3 px-5 py-5">
+            <div className="space-y-3 overflow-y-auto px-5 py-4">
               {errorRevisiJual && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">{errorRevisiJual}</p>}
-              <p className="text-xs text-gray-600">
-                Harga jual sekarang <span className="font-medium text-gray-900">{formatRp(revisiJual.hargaLama)}</span>
-                {revisiJual.saran != null && (
-                  <>
-                    {" · "}saran <span className="font-medium text-gray-900">{formatRp(revisiJual.saran)}</span>
-                  </>
-                )}
-                {revisiJual.lantai != null && revisiJual.atap != null && (
-                  <>
-                    <br />
-                    Kisaran kompetitif {formatRp(revisiJual.lantai)}–{formatRp(revisiJual.atap)}
-                  </>
-                )}
-              </p>
-              <label className="block text-sm text-gray-600">
-                Harga jual baru
-                <InputUang
-                  value={revisiJual.hargaBaru}
-                  onChange={(nilai) => setRevisiJual((r) => (r ? { ...r, hargaBaru: nilai } : r))}
-                  autoFocus
-                  className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2"
-                />
-              </label>
-              {revisiJual.saran != null && (
-                <button
-                  type="button"
-                  onClick={() => setRevisiJual((r) => (r ? { ...r, hargaBaru: String(r.saran) } : r))}
-                  className="text-xs font-medium text-sky-800 hover:underline"
-                >
-                  Pakai saran {formatRp(revisiJual.saran)}
+              {revisiJual.baris.map((b) => {
+                const pesanan = b.satuan.toLowerCase() === revisiJual.satuanPesanan.toLowerCase();
+                const sumber = revisiJual.baris.find((row) => row.satuan.toLowerCase() === revisiJual.satuanPesanan.toLowerCase()) ?? revisiJual.baris[0];
+                const ikut = !pesanan && sumber ? hargaIkutKonversi(sumber, b) : null;
+                return (
+                  <div
+                    key={`${b.kemasanId ?? "produk"}-${b.satuan}`}
+                    className={`rounded-lg border px-3 py-3 ${pesanan ? "border-orange-300 bg-orange-50" : "border-gray-200 bg-white"}`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <p className="text-sm font-semibold text-gray-900">{b.satuan}</p>
+                      <p className="text-xs text-gray-500">{pesanan ? "satuan di pesanan ini" : b.dasar ? "satuan stok" : "kemasan lain"}</p>
+                    </div>
+                    <p className="mt-1 text-xs text-gray-700">{teksKonversi(b.satuan, b.konversi, revisiJual.satuanStok)}</p>
+                    <p className="mt-1 text-xs text-gray-600">
+                      Harga sekarang <span className="font-medium text-gray-900">{formatRp(b.hargaLama)}</span>
+                      {pesanan && revisiJual.saran != null && (
+                        <>
+                          {" · "}saran <span className="font-medium text-gray-900">{formatRp(revisiJual.saran)}</span>
+                        </>
+                      )}
+                      {ikut != null && (
+                        <>
+                          {" · "}ikut konversi <span className="font-medium text-gray-900">{formatRp(ikut)}</span>
+                        </>
+                      )}
+                    </p>
+                    {pesanan && revisiJual.lantai != null && revisiJual.atap != null && (
+                      <p className="mt-0.5 text-xs text-gray-600">
+                        Kisaran kompetitif {formatRp(revisiJual.lantai)}–{formatRp(revisiJual.atap)}
+                      </p>
+                    )}
+                    <label className="mt-2 block text-sm text-gray-600">
+                      Harga jual baru
+                      <InputUang
+                        value={b.hargaBaru}
+                        onChange={(nilai) => setRevisiJual((r) => (
+                          r ? { ...r, baris: r.baris.map((row) => (row.kemasanId === b.kemasanId && row.satuan === b.satuan ? { ...row, hargaBaru: nilai } : row)) } : r
+                        ))}
+                        autoFocus={pesanan}
+                        className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2"
+                      />
+                    </label>
+                    {pesanan && revisiJual.saran != null && (
+                      <button
+                        type="button"
+                        onClick={() => setRevisiJual((r) => (
+                          r ? { ...r, baris: r.baris.map((row) => (row.satuan.toLowerCase() === r.satuanPesanan.toLowerCase() ? { ...row, hargaBaru: String(r.saran) } : row)) } : r
+                        ))}
+                        className="mt-2 text-xs font-medium text-sky-800 hover:underline"
+                      >
+                        Pakai saran {formatRp(revisiJual.saran)}
+                      </button>
+                    )}
+                    {!pesanan && ikut != null && (
+                      <button
+                        type="button"
+                        onClick={() => setRevisiJual((r) => (
+                          r ? { ...r, baris: r.baris.map((row) => (row.kemasanId === b.kemasanId && row.satuan === b.satuan ? { ...row, hargaBaru: String(ikut) } : row)) } : r
+                        ))}
+                        className="mt-2 text-xs font-medium text-sky-800 hover:underline"
+                      >
+                        Pakai {formatRp(ikut)}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+              {revisiJual.baris.length > 1 && (
+                <button type="button" onClick={sesuaikanSatuanLain} className="text-xs font-medium text-orange-800 hover:underline">
+                  Sesuaikan satuan lain mengikuti konversi dari {revisiJual.satuanPesanan}
                 </button>
               )}
             </div>
