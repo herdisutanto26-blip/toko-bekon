@@ -16,6 +16,7 @@ type Pb = {
   persetujuan: "belum" | "diajukan" | "disetujui";
   cara_bayar?: "tunai" | "transfer" | "tempo" | null;
   bayar_status?: "belum" | "diajukan" | "lunas" | null;
+  masuk_status?: "belum" | "diajukan" | null;
   alasan_kembali?: string | null;
   supplier: { nama: string } | null;
 };
@@ -48,6 +49,9 @@ function statusBaris(row: Pb, catatan: Record<string, CatatanPb>) {
   }
   if (c?.perluUbah && row.persetujuan === "belum") return { judul: "Belum diajukan", detail: "Masih ada stok yang perlu diubah", kelas: "text-amber-800" };
   if (c?.siapAjukan) return { judul: "Belum diajukan", detail: "Stok sudah disetujui. Segera ajukan.", kelas: "text-amber-800" };
+  if (row.persetujuan === "disetujui" && row.masuk_status === "diajukan") {
+    return { judul: "Menunggu acc masuk", detail: "Kepala toko menyetujui dari menu keputusan", kelas: "text-amber-800" };
+  }
   if (row.persetujuan === "disetujui" && (row.cara_bayar === "tunai" || row.cara_bayar === "transfer")) {
     return { judul: "Disetujui", detail: "Lampirkan nota, bukti bayar, dan foto penerimaan", kelas: "text-green-700" };
   }
@@ -102,8 +106,13 @@ export default function PesananPembelianPage() {
       const id = (event as CustomEvent<string>).detail;
       if (id) setUbahId(id);
     }
+    function segarkan() { setSegar((n) => n + 1); }
     window.addEventListener("toko-buka-pesanan", bukaDariPengingat);
-    return () => window.removeEventListener("toko-buka-pesanan", bukaDariPengingat);
+    window.addEventListener("toko-segarkan-pesanan", segarkan);
+    return () => {
+      window.removeEventListener("toko-buka-pesanan", bukaDariPengingat);
+      window.removeEventListener("toko-segarkan-pesanan", segarkan);
+    };
   }, []);
 
   function tutupPesanan() {
@@ -118,7 +127,7 @@ export default function PesananPembelianPage() {
     setMemuat(true);
     let q = db()
       .from("pesanan_pembelian")
-      .select("id,nomor_pb,tanggal,total,persetujuan,cara_bayar,bayar_status,alasan_kembali,supplier(nama)")
+      .select("id,nomor_pb,tanggal,total,persetujuan,cara_bayar,bayar_status,masuk_status,alasan_kembali,supplier(nama)")
       .eq("status", "menunggu");
     if (dari) q = q.gte("tanggal", dari);
     if (sampai) q = q.lte("tanggal", sampai);
@@ -129,6 +138,17 @@ export default function PesananPembelianPage() {
         if (batal) return;
         let dataAkhir = data;
         let gagal = err;
+        if (gagal && /masuk_status/i.test(gagal.message)) {
+          let ulang = db()
+            .from("pesanan_pembelian")
+            .select("id,nomor_pb,tanggal,total,persetujuan,cara_bayar,bayar_status,alasan_kembali,supplier(nama)")
+            .eq("status", "menunggu");
+          if (dari) ulang = ulang.gte("tanggal", dari);
+          if (sampai) ulang = ulang.lte("tanggal", sampai);
+          const hasil = await ulang.order("tanggal", { ascending: false }).order("id").limit(dari || sampai ? 500 : 200);
+          dataAkhir = hasil.data as typeof data;
+          gagal = hasil.error;
+        }
         if (gagal && /alasan_kembali/i.test(gagal.message)) {
           let ulang = db()
             .from("pesanan_pembelian")
@@ -232,13 +252,19 @@ export default function PesananPembelianPage() {
     setPengingat(true);
   }, [memuat, tambah, ubahId, siapAjukan.length, siapCetak.length]);
 
-  function selesai(hasil: { nomor: string; pembelianId?: string; persetujuan?: "belum" | "diajukan" | "disetujui"; dihapus?: boolean; mintaStok?: boolean }) {
+  function selesai(hasil: { nomor: string; pembelianId?: string; persetujuan?: "belum" | "diajukan" | "disetujui"; dihapus?: boolean; mintaStok?: boolean; tetapBuka?: boolean; masukDiajukan?: boolean }) {
+    if (hasil.tetapBuka) {
+      setSegar((n) => n + 1);
+      return;
+    }
     setTambah(false);
     tutupPesanan();
     const pesan = hasil.dihapus
       ? `${hasil.nomor} dihapus.`
       : hasil.mintaStok
       ? `${hasil.nomor} menunggu persetujuan perubahan stok di menu Persediaan.`
+      : hasil.masukDiajukan
+      ? `${hasil.nomor} menunggu persetujuan kepala toko. Setelah disetujui, pesanan langsung masuk pembelian.`
       : hasil.pembelianId
       ? `${hasil.nomor} masuk ke pembelian.`
       : hasil.persetujuan === "diajukan"
@@ -366,7 +392,7 @@ export default function PesananPembelianPage() {
             )}
             {siapCetak.length > 0 && (
               <div>
-                <p className="text-sm text-gray-700">Pengajuan sudah disetujui. Cetak tanpa harga untuk supplier. Masuk pembelian menunggu nota dan foto penerimaan. Tunai atau transfer juga menunggu bukti bayar.</p>
+                <p className="text-sm text-gray-700">Pengajuan sudah disetujui. Cetak tanpa harga untuk supplier. Setelah nota dan foto lengkap, klik Masuk pembelian. Kepala toko menyetujui dari menu keputusan, lalu nota tercatat otomatis.</p>
                 <div className="mt-2 space-y-2">
                   {siapCetak.map((row) => (
                     <button key={row.id} type="button" onClick={() => { setPengingat(false); setUbahId(row.id); }} className="flex w-full items-center justify-between rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-left text-sm">

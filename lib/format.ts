@@ -144,6 +144,9 @@ export function pesanError(message: string) {
   if (/persetujuan|stok_fisik|stok_program|ajukan_pesanan_pembelian|setujui_pesanan_pembelian|kembalikan_pesanan_pembelian/i.test(message) && /does not exist|schema cache|42703|42883|42P01|PGRST202|PGRST204|PGRST205/i.test(message)) {
     return "Persetujuan stok belum dipasang. Jalankan file supabase/pb-stok-acc.sql di SQL Editor proyek bekon-pro.";
   }
+  if (/masuk_status|diajukan_masuk_oleh|ajukan_masuk_pembelian|setujui_masuk_pembelian|kembalikan_masuk_pembelian/i.test(message) && /does not exist|schema cache|42703|42883|42P01|PGRST202|PGRST204|PGRST205/i.test(message)) {
+    return "Persetujuan masuk pembelian belum dipasang. Jalankan file supabase/pb-masuk-acc.sql di SQL Editor proyek bekon-pro.";
+  }
   if (/cara_bayar|bayar_status|ajukan_bayar_pb|setujui_bayar_pb/i.test(message) && /does not exist|schema cache|42703|42883|42P01|PGRST202|PGRST204|PGRST205/i.test(message)) {
     return "Metode bayar pesanan belum dipasang. Jalankan file supabase/pb-cara-bayar.sql di SQL Editor proyek bekon-pro.";
   }

@@ -422,7 +422,7 @@ export default function PesananForm({
   pesananId?: string;
   beli?: boolean;
   onBatal: () => void;
-  onTersimpan: (hasil: { nomor: string; penjualanId?: string; pembelianId?: string; persetujuan?: Persetujuan; dihapus?: boolean; mintaStok?: boolean }) => void;
+  onTersimpan: (hasil: { nomor: string; penjualanId?: string; pembelianId?: string; persetujuan?: Persetujuan; dihapus?: boolean; mintaStok?: boolean; tetapBuka?: boolean; masukDiajukan?: boolean }) => void;
 }) {
   const { user } = useAuth();
   const [produk, setProduk] = useState<ProdukRingkas[]>([]);
@@ -459,6 +459,7 @@ export default function PesananForm({
   const [rekening, setRekening] = useState("1-1120");
   const [tempo, setTempo] = useState("");
   const [bayarStatus, setBayarStatus] = useState<BayarStatus>("belum");
+  const [masukStatus, setMasukStatus] = useState<"belum" | "diajukan">("belum");
   const [lihatFoto, setLihatFoto] = useState<string | null>(null);
   const [menungguProduk, setMenungguProduk] = useState<string[]>([]);
   const [tolakProduk, setTolakProduk] = useState<Record<string, string>>({});
@@ -475,6 +476,7 @@ export default function PesananForm({
   const [revisiJual, setRevisiJual] = useState<RevisiJual | null>(null);
   const [menyimpanJual, setMenyimpanJual] = useState(false);
   const [errorRevisiJual, setErrorRevisiJual] = useState("");
+  const [centangPindah, setCentangPindah] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     const selesai = () => { delete document.body.dataset.cetak; };
@@ -522,7 +524,8 @@ export default function PesananForm({
     if (!pesananId) return;
     let batal = false;
     setSiap(false);
-    const kolomBeli = "nomor_pb,tanggal,supplier_id,catatan,persetujuan,diajukan_oleh,disetujui_oleh,cara_bayar,jatuh_tempo,akun_kas,bayar_status,alasan_kembali,pesanan_pembelian_item(produk_id,qty,satuan,konversi,harga_satuan,stok_program,stok_fisik)";
+    const kolomBeli = "nomor_pb,tanggal,supplier_id,catatan,persetujuan,diajukan_oleh,disetujui_oleh,cara_bayar,jatuh_tempo,akun_kas,bayar_status,masuk_status,diajukan_masuk_oleh,alasan_kembali,pesanan_pembelian_item(produk_id,qty,satuan,konversi,harga_satuan,stok_program,stok_fisik)";
+    const kolomBeliTanpaMasuk = "nomor_pb,tanggal,supplier_id,catatan,persetujuan,diajukan_oleh,disetujui_oleh,cara_bayar,jatuh_tempo,akun_kas,bayar_status,alasan_kembali,pesanan_pembelian_item(produk_id,qty,satuan,konversi,harga_satuan,stok_program,stok_fisik)";
     const kolomBeliTanpaAlasan = "nomor_pb,tanggal,supplier_id,catatan,persetujuan,diajukan_oleh,disetujui_oleh,cara_bayar,jatuh_tempo,akun_kas,bayar_status,pesanan_pembelian_item(produk_id,qty,satuan,konversi,harga_satuan,stok_program,stok_fisik)";
     const kolomBeliLama = "nomor_pb,tanggal,supplier_id,catatan,persetujuan,diajukan_oleh,disetujui_oleh,pesanan_pembelian_item(produk_id,qty,satuan,konversi,harga_satuan,stok_program,stok_fisik)";
     const kolomJual = "nomor_so,tanggal,pelanggan_id,catatan,pesanan_penjualan_item(produk_id,qty,satuan,konversi,harga_satuan)";
@@ -532,6 +535,9 @@ export default function PesananForm({
         .select(beli ? kolomBeli : kolomJual)
         .eq("id", pesananId)
         .maybeSingle();
+      if (beli && hasil.error && /masuk_status|diajukan_masuk_oleh/i.test(hasil.error.message)) {
+        hasil = await db().from("pesanan_pembelian").select(kolomBeliTanpaMasuk).eq("id", pesananId).maybeSingle();
+      }
       if (beli && hasil.error && /alasan_kembali/i.test(hasil.error.message)) {
         hasil = await db().from("pesanan_pembelian").select(kolomBeliTanpaAlasan).eq("id", pesananId).maybeSingle();
       }
@@ -560,6 +566,7 @@ export default function PesananForm({
         jatuh_tempo?: string | null;
         akun_kas?: string | null;
         bayar_status?: BayarStatus | null;
+        masuk_status?: "belum" | "diajukan" | null;
         alasan_kembali?: string | null;
         pesanan_penjualan_item?: { produk_id: string; qty: number; satuan: string | null; konversi: number | null; harga_satuan: number }[];
         pesanan_pembelian_item?: { produk_id: string; qty: number; satuan: string | null; konversi: number | null; harga_satuan: number; stok_program?: number | null; stok_fisik?: number | null }[];
@@ -578,6 +585,7 @@ export default function PesananForm({
         setTempo(row.jatuh_tempo ?? "");
         setRekening(row.akun_kas === "1-1130" ? "1-1130" : "1-1120");
         setBayarStatus(row.bayar_status === "diajukan" || row.bayar_status === "lunas" ? row.bayar_status : "belum");
+        setMasukStatus(row.masuk_status === "diajukan" ? "diajukan" : "belum");
         setAlasanKembali((row.alasan_kembali ?? "").trim());
       }
         setBaris(item.length > 0 ? item.map((barisItem, i) => ({
@@ -814,7 +822,9 @@ export default function PesananForm({
     }
   }
   const bolehCetak = !beli || persetujuan === "disetujui";
+  const bolehPindah = beli && !terkunci && bayarStatus === "belum" && masukStatus !== "diajukan";
   const isiBarang = baris.filter((b) => b.produk_id && Number(b.qty) > 0);
+  const jumlahPindah = baris.filter((b) => centangPindah[b.key] && b.produk_id && Number(b.qty) > 0).length;
   const stokFisikSiap = isiBarang.length > 0 && isiBarang.every((b) => b.stokFisik.trim() !== "" && Number(b.stokFisik.replace(",", ".")) >= 0);
   const adaSelisih = stokFisikSiap && isiBarang.some((b) => {
     const program = nilaiStokProgram(b);
@@ -1011,15 +1021,21 @@ export default function PesananForm({
     }
   }
 
+  function muatanDari(daftar: Baris[]) {
+    return daftar
+      .filter((b) => b.produk_id && Number(b.qty) > 0)
+      .map((b) => ({
+        produk_id: b.produk_id,
+        qty: Number(b.qty),
+        harga_satuan: angkaUang(b.harga),
+        satuan: b.satuan,
+        konversi: Number(b.konversi) > 0 ? Number(b.konversi) : 1,
+        ...(beli ? { stok_fisik: b.stokFisik.trim() === "" ? null : Number(b.stokFisik.replace(",", ".")) } : {}),
+      }));
+  }
+
   function itemSiap() {
-    return isiBarang.map((b) => ({
-      produk_id: b.produk_id,
-      qty: Number(b.qty),
-      harga_satuan: angkaUang(b.harga),
-      satuan: b.satuan,
-      konversi: Number(b.konversi) > 0 ? Number(b.konversi) : 1,
-      ...(beli ? { stok_fisik: b.stokFisik.trim() === "" ? null : Number(b.stokFisik.replace(",", ".")) } : {}),
-    }));
+    return muatanDari(isiBarang);
   }
 
   function muatanBayar() {
@@ -1063,16 +1079,20 @@ export default function PesananForm({
       setError("Stok fisik wajib diisi dari cek barang");
       return;
     }
+    if (beli && lanjut && masukStatus === "diajukan") {
+      setError("Pesanan ini sudah menunggu persetujuan masuk pembelian.");
+      return;
+    }
     if (beli && lanjut && syaratMasuk) {
       setError(syaratMasuk);
       return;
     }
     if (lanjut && !window.confirm(beli
       ? cara === "tunai" || cara === "transfer"
-        ? "Catat pesanan ini menjadi nota pembelian? Stok bertambah dan nota langsung lunas karena sudah dibayar."
+        ? "Ajukan masuk pembelian ke kepala toko? Setelah disetujui, stok bertambah dan nota langsung lunas."
         : cara === "tempo"
-          ? "Catat pesanan ini menjadi nota pembelian hutang? Stok bertambah. Pelunasan menyusul pada jatuh tempo."
-          : "Catat pesanan ini menjadi nota pembelian? Stok akan bertambah."
+          ? "Ajukan masuk pembelian ke kepala toko? Setelah disetujui, stok bertambah sebagai hutang."
+          : "Ajukan masuk pembelian ke kepala toko? Setelah disetujui, pesanan langsung menjadi nota pembelian."
       : "Catat pesanan ini menjadi nota penjualan? Stok akan berkurang.")) return;
     if (beli && lanjut && persetujuan === "disetujui" && idLokal) {
       setSaving(true);
@@ -1089,12 +1109,12 @@ export default function PesananForm({
             items,
           });
         }
-        const pembelianId = await rpc("jadi_pembelian_dari_po", {
+        await rpc("ajukan_masuk_pembelian", {
           id: idLokal,
-          dicatat_oleh: user?.nama ?? "",
+          diajukan_oleh: user?.nama ?? "",
           jatuh_tempo: cara === "tempo" ? tempo || null : null,
         });
-        onTersimpan({ nomor: nomor || "tersimpan", pembelianId });
+        onTersimpan({ nomor: nomor || "tersimpan", masukDiajukan: true });
       } catch (err) {
         setError(err instanceof Error ? err.message : "Gagal menyimpan");
         setSaving(false);
@@ -1127,12 +1147,12 @@ export default function PesananForm({
         return;
       }
       if (beli) {
-        const pembelianId = await rpc("jadi_pembelian_dari_po", {
+        await rpc("ajukan_masuk_pembelian", {
           id,
-          dicatat_oleh: user?.nama ?? "",
+          diajukan_oleh: user?.nama ?? "",
           jatuh_tempo: cara === "tempo" ? tempo || null : null,
         });
-        onTersimpan({ nomor: nomorSo || "tersimpan", pembelianId });
+        onTersimpan({ nomor: nomorSo || "tersimpan", masukDiajukan: true });
         return;
       }
       const penjualanId = await rpc("jadi_penjualan_dari_so", { id, dicatat_oleh: user?.nama ?? "" });
@@ -1312,6 +1332,217 @@ export default function PesananForm({
     }
   }
 
+  async function pindahPengajuan() {
+    setError("");
+    setInfo("");
+    const salahSupplier = cekSupplierSiap();
+    if (salahSupplier) {
+      setError(salahSupplier);
+      const ketemu = pihak.find((p) => p.id === pihakId);
+      if (ketemu && !supplierLengkap(ketemu)) bukaLengkapiSupplier(ketemu);
+      return;
+    }
+    const dipilih = baris.filter((b) => centangPindah[b.key] && b.produk_id && Number(b.qty) > 0);
+    const tinggal = baris.filter((b) => !dipilih.some((barisDipilih) => barisDipilih.key === b.key));
+    if (dipilih.length === 0) {
+      setError("Centang bahan yang mau dikeluarkan.");
+      return;
+    }
+    if (muatanDari(tinggal).length === 0) {
+      setError("Sisakan minimal satu bahan di pengajuan ini.");
+      return;
+    }
+    if (bayarStatus !== "belum") {
+      setError("Pembayaran pesanan ini sudah berjalan. Bahan tidak bisa dipindah.");
+      return;
+    }
+    if (masukStatus === "diajukan") {
+      setError("Pesanan ini menunggu persetujuan masuk pembelian.");
+      return;
+    }
+    const nama = dipilih.map((b) => produk.find((p) => p.id === b.produk_id)?.nama ?? "bahan");
+    const ringkas = nama.length <= 4 ? nama.join(", ") : `${nama.slice(0, 3).join(", ")} dan ${nama.length - 3} bahan lain`;
+    const nasibAsal = persetujuan === "disetujui"
+      ? "Bahan yang tidak dicentang tetap disetujui dan bisa masuk pembelian."
+      : "Bahan yang tidak dicentang tetap di pengajuan ini.";
+    if (!window.confirm(`Pindahkan ${dipilih.length} bahan ke pengajuan baru?\n${ringkas}\n\nQty, harga, stok fisik, dan foto ikut pindah. ${nasibAsal}\n\nPengajuan baru belum disetujui. Bahan itu baru bisa masuk pembelian setelah diajukan dan disetujui kepala toko.`)) return;
+
+    setSaving(true);
+    const batal: Array<() => Promise<void>> = [];
+    let nomorBaru = "pengajuan baru";
+    let berhasil = false;
+    try {
+      let id = idLokal ?? "";
+      const simpanMuatan = {
+        tanggal,
+        supplier_id: pihakId,
+        catatan,
+        dicatat_oleh: user?.nama ?? "",
+        peran: kepala ? "admin" : undefined,
+        ...muatanBayar(),
+      };
+      id = await rpc("simpan_pesanan_pembelian", {
+        id: id || null,
+        ...simpanMuatan,
+        items: muatanDari(baris),
+      });
+      setIdLokal(id);
+      if (foto.length > 0) await simpanLampiran(id, foto);
+      let nomorAsal = nomor;
+      if (!nomorAsal) {
+        const asal = await db().from("pesanan_pembelian").select("nomor_pb").eq("id", id).maybeSingle();
+        nomorAsal = (asal.data as { nomor_pb?: string } | null)?.nomor_pb ?? "";
+        if (nomorAsal) setNomor(nomorAsal);
+      }
+      const catatanBaru = [`Dipindah dari ${nomorAsal || "pengajuan lain"}`, catatan.trim()].filter(Boolean).join(". ");
+      const idBaru = await rpc("simpan_pesanan_pembelian", {
+        id: null,
+        ...simpanMuatan,
+        catatan: catatanBaru,
+        items: muatanDari(dipilih),
+      });
+      batal.push(async () => {
+        const hapus = await db().from("pesanan_pembelian").delete().eq("id", idBaru);
+        if (hapus.error) throw new Error(hapus.error.message);
+      });
+
+      const produkPindah = [...new Set(dipilih.map((b) => b.produk_id))];
+      const produkTinggal = new Set(muatanDari(tinggal).map((b) => b.produk_id));
+      const penuh = produkPindah.filter((produkId) => !produkTinggal.has(produkId));
+      const sebagian = produkPindah.filter((produkId) => produkTinggal.has(produkId));
+      if (penuh.length > 0) {
+        const ubah = await db().from("lampiran_pb").update({ pesanan_id: idBaru }).eq("pesanan_id", id).in("produk_id", penuh);
+        if (ubah.error) throw new Error(pesanError(ubah.error.message));
+        batal.push(async () => {
+          await db().from("lampiran_pb").update({ pesanan_id: id }).eq("pesanan_id", idBaru).in("produk_id", penuh);
+        });
+        await pindahPermintaan(id, idBaru, penuh, batal);
+      }
+      if (sebagian.length > 0) await salinLampiran(id, idBaru, sebagian);
+
+      await rpc("simpan_pesanan_pembelian", {
+        id,
+        ...simpanMuatan,
+        items: muatanDari(tinggal),
+      });
+      batal.length = 0;
+      const baru = await db().from("pesanan_pembelian").select("nomor_pb").eq("id", idBaru).maybeSingle();
+      if (!baru.error) nomorBaru = (baru.data as { nomor_pb?: string } | null)?.nomor_pb ?? nomorBaru;
+      setBaris(tinggal.length > 0 ? tinggal : [barisKosong(String(Date.now()))]);
+      setCentangPindah({});
+      setFoto((daftar) => daftar.filter((item) => !penuh.includes(item.produkId)));
+      setFotoTerima((daftar) => daftar.filter((item) => !penuh.includes(item.produkId)));
+      setMenungguProduk((daftar) => daftar.filter((produkId) => !penuh.includes(produkId)));
+      setTolakProduk((sekarang) => {
+        const berikutnya = { ...sekarang };
+        for (const produkId of penuh) delete berikutnya[produkId];
+        return berikutnya;
+      });
+      const tetap = persetujuan === "disetujui"
+        ? " Bahan yang tinggal tetap disetujui."
+        : "";
+      setInfo(`${dipilih.length} bahan dipindah ke ${nomorBaru}. Qty, harga, stok fisik, dan foto ikut terbawa. Pengajuan baru harus diajukan dan disetujui kepala toko sebelum masuk pembelian.${tetap}`);
+      berhasil = true;
+    } catch (err) {
+      for (const langkah of [...batal].reverse()) {
+        try { await langkah(); } catch { /* pengajuan asal tetap utuh */ }
+      }
+      setError(err instanceof Error ? err.message : "Gagal memindah bahan");
+    } finally {
+      setSaving(false);
+    }
+    if (berhasil) onTersimpan({ nomor: nomorBaru, tetapBuka: true });
+  }
+
+  async function pindahPermintaan(lama: string, baru: string, produkIds: string[], batal: Array<() => Promise<void>>) {
+    let hasil = await db()
+      .from("permintaan_stok")
+      .select("id,status,diajukan_oleh,alasan_tolak,permintaan_stok_item(id,produk_id)")
+      .eq("pesanan_id", lama);
+    if (hasil.error && /alasan_tolak/i.test(hasil.error.message)) {
+      hasil = await db()
+        .from("permintaan_stok")
+        .select("id,status,diajukan_oleh,permintaan_stok_item(id,produk_id)")
+        .eq("pesanan_id", lama) as typeof hasil;
+    }
+    if (hasil.error) {
+      if (/permintaan_stok|schema cache|does not exist|PGRST/i.test(hasil.error.message)) return;
+      throw new Error(pesanError(hasil.error.message));
+    }
+    type ItemMinta = { id: string; produk_id: string };
+    type Minta = {
+      id: string;
+      status: string;
+      diajukan_oleh: string | null;
+      alasan_tolak?: string | null;
+      permintaan_stok_item?: ItemMinta[] | ItemMinta | null;
+    };
+    for (const minta of (hasil.data ?? []) as Minta[]) {
+      const item = !minta.permintaan_stok_item ? [] : Array.isArray(minta.permintaan_stok_item) ? minta.permintaan_stok_item : [minta.permintaan_stok_item];
+      const pergi = item.filter((row) => produkIds.includes(row.produk_id));
+      if (pergi.length === 0) continue;
+      const sisa = item.filter((row) => !produkIds.includes(row.produk_id));
+      if (sisa.length === 0) {
+        const ubah = await db().from("permintaan_stok").update({ pesanan_id: baru }).eq("id", minta.id);
+        if (ubah.error) throw new Error(pesanError(ubah.error.message));
+        batal.push(async () => {
+          await db().from("permintaan_stok").update({ pesanan_id: lama }).eq("id", minta.id);
+        });
+        continue;
+      }
+      let buat = await db().from("permintaan_stok").insert({
+        pesanan_id: baru,
+        status: minta.status,
+        diajukan_oleh: minta.diajukan_oleh,
+        alasan_tolak: minta.alasan_tolak ?? null,
+      }).select("id").single();
+      if (buat.error && /alasan_tolak/i.test(buat.error.message)) {
+        buat = await db().from("permintaan_stok").insert({
+          pesanan_id: baru,
+          status: minta.status,
+          diajukan_oleh: minta.diajukan_oleh,
+        }).select("id").single();
+      }
+      if (buat.error || !buat.data) throw new Error(pesanError(buat.error?.message ?? "Gagal memindah perubahan stok"));
+      const idBaruMinta = (buat.data as { id: string }).id;
+      const ids = pergi.map((row) => row.id);
+      const ubahItem = await db().from("permintaan_stok_item").update({ permintaan_id: idBaruMinta }).in("id", ids);
+      if (ubahItem.error) throw new Error(pesanError(ubahItem.error.message));
+      batal.push(async () => {
+        await db().from("permintaan_stok_item").update({ permintaan_id: minta.id }).in("id", ids);
+        await db().from("permintaan_stok").delete().eq("id", idBaruMinta);
+      });
+      const produkFoto = pergi.map((row) => row.produk_id);
+      const ubahFoto = await db().from("lampiran_pb").update({ permintaan_id: idBaruMinta }).eq("pesanan_id", baru).in("produk_id", produkFoto);
+      if (ubahFoto.error && !/permintaan_id/i.test(ubahFoto.error.message)) throw new Error(pesanError(ubahFoto.error.message));
+      if (!ubahFoto.error) {
+        batal.push(async () => {
+          await db().from("lampiran_pb").update({ permintaan_id: minta.id }).eq("pesanan_id", baru).in("produk_id", produkFoto);
+        });
+      }
+    }
+  }
+
+  async function salinLampiran(lama: string, baru: string, produkIds: string[]) {
+    let asal = await db().from("lampiran_pb").select("produk_id,nama,isi,jenis").eq("pesanan_id", lama).in("produk_id", produkIds);
+    let pakaiJenis = true;
+    if (asal.error && /jenis/i.test(asal.error.message)) {
+      pakaiJenis = false;
+      asal = await db().from("lampiran_pb").select("produk_id,nama,isi").eq("pesanan_id", lama).in("produk_id", produkIds) as typeof asal;
+    }
+    if (asal.error) throw new Error(pesanError(asal.error.message));
+    const barisFoto = (asal.data ?? []) as { produk_id: string; nama: string | null; isi: string; jenis?: string | null }[];
+    if (barisFoto.length === 0) return;
+    const masuk = await db().from("lampiran_pb").insert(barisFoto.map((item) => ({
+      pesanan_id: baru,
+      produk_id: item.produk_id,
+      nama: item.nama,
+      isi: item.isi,
+      ...(pakaiJenis ? { jenis: item.jenis || "stok" } : {}),
+    })));
+    if (masuk.error) throw new Error(pesanError(masuk.error.message));
+  }
+
   async function ajukan() {
     setError("");
     const salahSupplier = cekSupplierSiap();
@@ -1418,6 +1649,26 @@ export default function PesananForm({
     }
   }
 
+  async function setujuiMasuk() {
+    if (!idLokal) return;
+    if (!window.confirm(`Setujui ${nomor || "pesanan ini"} masuk pembelian? Nota tercatat otomatis, tanpa membuka pesanan lagi.`)) return;
+    setSaving(true);
+    setError("");
+    try {
+      const pembelianId = await rpc("setujui_masuk_pembelian", {
+        id: idLokal,
+        peran: "admin",
+        disetujui_oleh: user?.nama ?? "",
+        dicatat_oleh: user?.nama ?? "",
+        jatuh_tempo: cara === "tempo" ? tempo || null : null,
+      });
+      onTersimpan({ nomor: nomor || "tersimpan", pembelianId });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Gagal menyetujui masuk pembelian");
+      setSaving(false);
+    }
+  }
+
   async function setujui() {
     if (!idLokal) return;
     if (!window.confirm(`Setujui ${nomor || "pesanan ini"}? Setelah disetujui, pesanan bisa dicetak.`)) return;
@@ -1518,17 +1769,18 @@ export default function PesananForm({
         </p>
       )}
       {beli && (
-        <p className={`mb-3 rounded-lg px-3 py-2 text-sm ${persetujuan === "disetujui" ? "bg-green-50 text-green-800" : persetujuan === "diajukan" ? "bg-amber-50 text-amber-900" : "bg-gray-50 text-gray-600"}`}>
+        <p className={`mb-3 rounded-lg px-3 py-2 text-sm ${masukStatus === "diajukan" || persetujuan === "diajukan" ? "bg-amber-50 text-amber-900" : persetujuan === "disetujui" ? "bg-green-50 text-green-800" : "bg-gray-50 text-gray-600"}`}>
           {persetujuan === "belum" && (adaSelisih || menungguProduk.length > 0
             ? "Foto ada di tiap baris. Minta ubah stok hanya muncul di baris yang stok fisiknya berbeda. Baris yang sudah sama cukup lampirkan foto."
             : "Pilih metode bayar, samakan stok fisik, lampirkan foto tiap baris, lalu ajukan ke kepala toko. Jika barang tidak sesuai: ubah nama/qty/harga, hapus yang tidak dikirim, atau + Baris untuk barang baru.")}
           {persetujuan === "diajukan" && (kepala
             ? `Pengajuan menunggu persetujuan${diajukanOleh ? ` dari ${diajukanOleh}` : ""}. Foto bukti ada di tiap baris, klik untuk melihat. Anda bisa mengubah isian, menyetujui, atau menghapus dengan PIN.`
             : "Menunggu persetujuan kepala toko. Foto bukti ada di tiap baris. Cetak belum bisa dipakai.")}
-          {persetujuan === "disetujui" && bayarDulu && "Disetujui. Masuk pembelian aktif setelah nota supplier, bukti bayar, dan foto penerimaan tiap barang lengkap. Nota pembelian langsung lunas."}
-          {persetujuan === "disetujui" && cara === "tempo" && "Disetujui sebagai hutang. Masuk pembelian aktif setelah nota atau faktur dan foto penerimaan tiap barang lengkap. Isi jatuh tempo dari nota supplier."}
-          {persetujuan === "disetujui" && !cara && "Disetujui. Cetak tanpa harga untuk supplier. Metode bayar belum dipilih, jadi masuk pembelian tetap seperti sebelumnya."}
-          {persetujuan === "disetujui" && (kepala
+          {persetujuan === "disetujui" && masukStatus === "diajukan" && "Menunggu persetujuan kepala toko untuk masuk pembelian. Setelah disetujui dari menu keputusan, nota tercatat otomatis."}
+          {persetujuan === "disetujui" && masukStatus !== "diajukan" && bayarDulu && "Disetujui. Lengkapi nota, bukti bayar, dan foto penerimaan, lalu klik Masuk pembelian. Kepala toko menyetujui dari menu keputusan, dan nota langsung lunas."}
+          {persetujuan === "disetujui" && masukStatus !== "diajukan" && cara === "tempo" && "Disetujui sebagai hutang. Lengkapi nota dan foto penerimaan, lalu klik Masuk pembelian. Kepala toko menyetujui dari menu keputusan, dan nota hutang tercatat otomatis."}
+          {persetujuan === "disetujui" && masukStatus !== "diajukan" && !cara && "Disetujui. Cetak tanpa harga untuk supplier. Metode bayar belum dipilih, jadi masuk pembelian tetap seperti sebelumnya."}
+          {persetujuan === "disetujui" && masukStatus !== "diajukan" && (kepala
             ? " Untuk revisi nama/qty/harga atau barang tidak dikirim, kembalikan ke pengisian."
             : " Untuk revisi barang yang tidak sesuai, minta kepala toko kembalikan ke pengisian.")}
         </p>
@@ -1650,6 +1902,11 @@ export default function PesananForm({
             Barang tidak sesuai: ubah nama, qty, atau harga. Tidak dikirim: tekan × pada baris. Ada barang tambahan: + Baris.
           </p>
         )}
+        {bolehPindah && (
+          <p className="text-xs text-gray-500">
+            Centang bahan yang mau dikeluarkan. Qty, harga, stok fisik, dan foto ikut pindah, tanpa diketik ulang. Pengajuan baru harus disetujui kepala toko sebelum bisa masuk pembelian. Minimal satu bahan tetap di sini.
+          </p>
+        )}
         {beli && (
           <div className={`hidden gap-2 text-xs font-medium text-gray-500 sm:grid ${kolomBeli}`}>
             <span>Barang</span>
@@ -1683,6 +1940,17 @@ export default function PesananForm({
           return (
             <div key={b.key} className={`grid grid-cols-2 items-end gap-2 ${kolomBeli} sm:items-center`}>
               <div className="col-span-2 flex min-w-0 items-center gap-1 sm:col-span-1">
+                {bolehPindah && (
+                  <input
+                    type="checkbox"
+                    checked={Boolean(centangPindah[b.key])}
+                    onChange={(e) => setCentangPindah((semua) => ({ ...semua, [b.key]: e.target.checked }))}
+                    disabled={saving}
+                    title="Keluarkan bahan ini ke pengajuan baru"
+                    aria-label="Keluarkan bahan ini ke pengajuan baru"
+                    className="h-4 w-4 shrink-0 accent-orange-600"
+                  />
+                )}
                 <CariBarang produk={produk} produkId={b.produk_id} satuan={b.satuan} kunci={terkunci} onPilih={pilihBarang} className="min-w-0 flex-1" />
                 {!terkunci && (
                   <button type="button" onClick={() => setBaris((rows) => rows.filter((r) => r.key !== b.key))} className="inline-flex h-10 w-10 shrink-0 items-center justify-center text-xl text-gray-400 sm:hidden" aria-label="Hapus">×</button>
@@ -2051,6 +2319,16 @@ export default function PesananForm({
               {saving ? "Menyimpan..." : "Simpan"}
             </button>
           )}
+          {bolehPindah && (
+            <button
+              type="button"
+              onClick={() => { void pindahPengajuan(); }}
+              disabled={saving || user?.latihan || jumlahPindah === 0}
+              className="rounded-lg border border-orange-600 bg-orange-50 px-3 py-2 text-sm font-medium text-orange-800 disabled:opacity-50"
+            >
+              {jumlahPindah > 0 ? `Pindah ${jumlahPindah} bahan ke pengajuan baru` : "Pindah ke pengajuan baru"}
+            </button>
+          )}
           {beli && persetujuan === "belum" && !adaSelisih && menungguProduk.length === 0 && (
             <button type="button" onClick={ajukan} disabled={saving || user?.latihan || !stokFisikSiap || !pihakId || isiBarang.some((b) => fotoBaris(b.produk_id).length < 1)} title="Metode bayar wajib dipilih" className="rounded-lg bg-orange-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">
               Ajukan ke kepala toko
@@ -2061,7 +2339,12 @@ export default function PesananForm({
               Setujui
             </button>
           )}
-          {(!beli || persetujuan === "disetujui") && (
+          {beli && persetujuan === "disetujui" && masukStatus === "diajukan" && kepala && (
+            <button type="button" onClick={() => { void setujuiMasuk(); }} disabled={saving || user?.latihan} className="rounded-lg bg-orange-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">
+              Setujui masuk pembelian
+            </button>
+          )}
+          {(!beli || (persetujuan === "disetujui" && masukStatus !== "diajukan")) && (
             <button
               type="button"
               onClick={() => simpan(true)}

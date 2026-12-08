@@ -2,11 +2,20 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { db } from "@/lib/api";
+import { db, rpc } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { formatRp, pesanError } from "@/lib/format";
 
 type Stok = { id: string; nomor: string; oleh: string; barang: string };
 type Pesanan = { id: string; nomor: string; supplier: string; oleh: string };
+type Masuk = { id: string; nomor: string; supplier: string; total: number; cara: string; oleh: string };
+
+function labelCara(cara: string) {
+  if (cara === "tunai") return "tunai, langsung lunas";
+  if (cara === "transfer") return "transfer, langsung lunas";
+  if (cara === "tempo") return "hutang";
+  return "nota pembelian";
+}
 
 function satu<T>(nilai: T | T[] | null | undefined): T | null {
   if (!nilai) return null;
@@ -17,8 +26,12 @@ export function PengingatKeputusan() {
   const { user } = useAuth();
   const [stok, setStok] = useState<Stok[]>([]);
   const [pesanan, setPesanan] = useState<Pesanan[]>([]);
+  const [masuk, setMasuk] = useState<Masuk[]>([]);
   const [buka, setBuka] = useState(false);
   const [ditutup, setDitutup] = useState("");
+  const [sedang, setSedang] = useState("");
+  const [info, setInfo] = useState("");
+  const [error, setError] = useState("");
 
   const muat = useCallback(async () => {
     if (!user || user.peran !== "admin" || user.latihan) return;
@@ -77,9 +90,38 @@ export function PengingatKeputusan() {
           supplier: satu(item.supplier)?.nama ?? "",
           oleh: item.diajukan_oleh ?? "",
         }));
+    const masukPb = await db()
+      .from("pesanan_pembelian")
+      .select("id,nomor_pb,total,cara_bayar,diajukan_masuk_oleh,supplier(nama)")
+      .eq("status", "menunggu")
+      .eq("persetujuan", "disetujui")
+      .eq("masuk_status", "diajukan")
+      .order("tanggal", { ascending: false });
+    const daftarMasuk = masukPb.error
+      ? []
+      : ((masukPb.data ?? []) as {
+          id: string;
+          nomor_pb: string;
+          total: number;
+          cara_bayar: string | null;
+          diajukan_masuk_oleh: string | null;
+          supplier: { nama: string } | { nama: string }[] | null;
+        }[]).map((item) => ({
+          id: item.id,
+          nomor: item.nomor_pb,
+          supplier: satu(item.supplier)?.nama ?? "",
+          total: Number(item.total) || 0,
+          cara: item.cara_bayar ?? "",
+          oleh: item.diajukan_masuk_oleh ?? "",
+        }));
     setStok(daftarStok);
     setPesanan(daftarPb);
-    const kunci = [...daftarStok.map((item) => `s:${item.id}`), ...daftarPb.map((item) => `p:${item.id}`)].sort().join("|");
+    setMasuk(daftarMasuk);
+    const kunci = [
+      ...daftarStok.map((item) => `s:${item.id}`),
+      ...daftarPb.map((item) => `p:${item.id}`),
+      ...daftarMasuk.map((item) => `m:${item.id}`),
+    ].sort().join("|");
     if (kunci && kunci !== ditutup) setBuka(true);
   }, [user, ditutup]);
 
@@ -93,12 +135,56 @@ export function PengingatKeputusan() {
     };
   }, [user, muat]);
 
+  async function setujuiMasuk(item: Masuk) {
+    if (!user) return;
+    if (!window.confirm(`Setujui ${item.nomor} masuk pembelian? Nota tercatat otomatis sebagai ${labelCara(item.cara)}.`)) return;
+    setSedang(item.id);
+    setError("");
+    setInfo("");
+    try {
+      await rpc("setujui_masuk_pembelian", {
+        id: item.id,
+        peran: "admin",
+        disetujui_oleh: user.nama,
+        dicatat_oleh: user.nama,
+      });
+      setInfo(`${item.nomor} masuk ke pembelian.`);
+      window.dispatchEvent(new Event("toko-segarkan-pesanan"));
+      await muat();
+    } catch (err) {
+      setError(pesanError(err instanceof Error ? err.message : "Gagal menyetujui masuk pembelian"));
+    } finally {
+      setSedang("");
+    }
+  }
+
+  async function kembalikanMasuk(item: Masuk) {
+    if (!window.confirm(`Kembalikan ${item.nomor}? Nota atau foto bisa diperbaiki, lalu diajukan lagi.`)) return;
+    setSedang(item.id);
+    setError("");
+    setInfo("");
+    try {
+      await rpc("kembalikan_masuk_pembelian", { id: item.id, peran: "admin" });
+      setInfo(`${item.nomor} dikembalikan. Masuk pembelian bisa diajukan lagi.`);
+      window.dispatchEvent(new Event("toko-segarkan-pesanan"));
+      await muat();
+    } catch (err) {
+      setError(pesanError(err instanceof Error ? err.message : "Gagal mengembalikan"));
+    } finally {
+      setSedang("");
+    }
+  }
+
   if (!user || user.peran !== "admin" || user.latihan) return null;
-  const jumlah = stok.length + pesanan.length;
-  if (jumlah === 0) return null;
+  const jumlah = stok.length + pesanan.length + masuk.length;
+  if (jumlah === 0 && !buka) return null;
 
   function tutup() {
-    setDitutup([...stok.map((item) => `s:${item.id}`), ...pesanan.map((item) => `p:${item.id}`)].sort().join("|"));
+    setDitutup([
+      ...stok.map((item) => `s:${item.id}`),
+      ...pesanan.map((item) => `p:${item.id}`),
+      ...masuk.map((item) => `m:${item.id}`),
+    ].sort().join("|"));
     setBuka(false);
   }
 
@@ -119,6 +205,32 @@ export function PengingatKeputusan() {
               </div>
               <button type="button" onClick={tutup} className="text-sm text-gray-500">Tutup</button>
             </div>
+            {error && <p className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+            {info && <p className="mb-3 rounded-lg bg-green-50 px-3 py-2 text-sm text-green-800">{info}</p>}
+            {masuk.length > 0 && (
+              <div className="mb-4">
+                <p className="text-sm font-medium text-gray-900">Masuk pembelian ({masuk.length})</p>
+                <p className="mt-1 text-xs text-gray-500">Setujui di sini. Pesanan langsung menjadi nota, tanpa membuka pemesanan lagi.</p>
+                <div className="mt-2 space-y-2">
+                  {masuk.map((item) => (
+                    <div key={item.id} className="rounded-lg border border-orange-200 bg-orange-50 px-3 py-2 text-sm">
+                      <p className="font-medium text-gray-900">{item.nomor}{item.supplier ? ` · ${item.supplier}` : ""}</p>
+                      <p className="mt-0.5 text-xs text-gray-600">
+                        {formatRp(item.total)} · {labelCara(item.cara)}{item.oleh ? ` · diajukan ${item.oleh}` : ""}
+                      </p>
+                      <div className="mt-2 flex justify-end gap-2">
+                        <button type="button" onClick={() => { void kembalikanMasuk(item); }} disabled={sedang !== ""} className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 disabled:opacity-50">
+                          Kembalikan
+                        </button>
+                        <button type="button" onClick={() => { void setujuiMasuk(item); }} disabled={sedang !== ""} className="rounded-lg bg-orange-600 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50">
+                          {sedang === item.id ? "Menyetujui..." : "Setujui"}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
             {stok.length > 0 && (
               <div className="mb-4">
                 <p className="text-sm font-medium text-gray-900">Perubahan stok ({stok.length})</p>

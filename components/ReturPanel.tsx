@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { LembarCetak, RekapDaftar, TombolCetak } from "@/components/Cetak";
 import { db, rpc, semua } from "@/lib/api";
-import { formatRp, todayIso } from "@/lib/format";
+import { formatRp, labelProyek, sisaTagihan, todayIso } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
 import SaringTanggal from "@/components/SaringTanggal";
 
@@ -11,10 +11,37 @@ type Baris = {
   id: string;
   produk_id: string;
   qty: number;
+  satuan: string | null;
   harga_satuan: number;
-  produk: { nama: string } | null;
+  produk: { nama: string; kode_sku?: string | null } | { nama: string; kode_sku?: string | null }[] | null;
   sudah: number;
 };
+
+type Pihak = { id: string; nama: string; jenis: "" | "aplikasi" | "lama" };
+type NotaPilih = { id: string; nomor: string; tanggal: string; total: number; asal: "aplikasi" | "lama"; proyek: string };
+
+function jenisPelanggan(nama: string): Pihak["jenis"] {
+  if (/^bekon pro$/i.test(nama.trim())) return "aplikasi";
+  if (/^bekon\b/i.test(nama.trim())) return "lama";
+  return "";
+}
+
+function asalNota(nomor: string, bekon: string | null) {
+  if (bekon || /^(JL|KSR)-/i.test(nomor)) return "aplikasi" as const;
+  return "lama" as const;
+}
+
+function jumlahRetur(nilai: unknown) {
+  if (Array.isArray(nilai)) return nilai.reduce((s, item) => s + Number((item as { total?: number }).total || 0), 0);
+  if (nilai && typeof nilai === "object" && "total" in nilai) return Number((nilai as { total: number }).total || 0);
+  return 0;
+}
+
+function namaBarang(produk: Baris["produk"]) {
+  const row = Array.isArray(produk) ? produk[0] : produk;
+  if (!row?.nama) return "Barang";
+  return row.kode_sku ? `${row.nama} · ${row.kode_sku}` : row.nama;
+}
 
 type Riwayat = {
   id: string;
@@ -29,8 +56,15 @@ type Riwayat = {
 export default function ReturPanel({ mode }: { mode: "jual" | "beli" }) {
   const jual = mode === "jual";
   const { user } = useAuth();
-  const [nota, setNota] = useState<{ id: string; nomor: string }[]>([]);
+  const [cariPihak, setCariPihak] = useState("");
+  const [pihakPilihan, setPihakPilihan] = useState<Pihak | null>(null);
+  const [pihakHasil, setPihakHasil] = useState<Pihak[]>([]);
+  const [memuatPihak, setMemuatPihak] = useState(false);
+  const [cariNota, setCariNota] = useState("");
+  const [notaHasil, setNotaHasil] = useState<NotaPilih[]>([]);
+  const [memuatNota, setMemuatNota] = useState(false);
   const [notaId, setNotaId] = useState("");
+  const [barisNota, setBarisNota] = useState("");
   const [notaAsal, setNotaAsal] = useState("");
   const [baris, setBaris] = useState<Baris[]>([]);
   const [qty, setQty] = useState<Record<string, string>>({});
@@ -86,22 +120,159 @@ export default function ReturPanel({ mode }: { mode: "jual" | "beli" }) {
   useEffect(() => { muatRiwayat(); }, [jual, dari, sampai]);
 
   useEffect(() => {
-    const table = jual ? "penjualan" : "pembelian";
-    const col = jual ? "nomor_nota" : "nomor_po";
-    db()
-      .from(table)
-      .select(`id,${col}`)
-      .order("created_at", { ascending: false })
-      .limit(50)
-      .then(({ data }) => {
-        const rows = (data ?? []) as Record<string, string>[];
-        setNota(rows.map((r) => ({ id: r.id, nomor: r[col] })));
+    const kata = cariPihak.trim().replace(/[%_]/g, "");
+    if (pihakPilihan || kata.length < 2) {
+      setPihakHasil([]);
+      setMemuatPihak(false);
+      return;
+    }
+    let batal = false;
+    setMemuatPihak(true);
+    const timer = setTimeout(() => {
+      const cari = jual
+        ? db()
+          .from("penjualan")
+          .select("grand_total,dibayar,retur_penjualan(total),pelanggan!inner(id,nama)")
+          .neq("status_bayar", "lunas")
+          .ilike("pelanggan.nama", `%${kata}%`)
+          .order("tanggal", { ascending: false })
+          .limit(300)
+        : db().from("supplier").select("id,nama").ilike("nama", `%${kata}%`).order("nama").limit(12);
+      Promise.resolve(cari).then(({ data, error: err }) => {
+        if (batal) return;
+        if (err) {
+          setError(err.message);
+          setMemuatPihak(false);
+          return;
+        }
+        const unik = new Map<string, Pihak>();
+        if (jual) {
+          for (const row of (data ?? []) as { grand_total: number; dibayar: number; retur_penjualan: unknown; pelanggan: { id: string; nama: string } | { id: string; nama: string }[] | null }[]) {
+            if (sisaTagihan(row.grand_total, row.dibayar, jumlahRetur(row.retur_penjualan)) <= 0) continue;
+            const pelanggan = Array.isArray(row.pelanggan) ? row.pelanggan[0] : row.pelanggan;
+            if (!pelanggan || pelanggan.nama.trim().toLowerCase() === "bekon") continue;
+            if (!unik.has(pelanggan.id)) unik.set(pelanggan.id, { id: pelanggan.id, nama: pelanggan.nama, jenis: jenisPelanggan(pelanggan.nama) });
+          }
+        } else {
+          for (const row of (data ?? []) as { id: string; nama: string }[]) {
+            if (!unik.has(row.id)) unik.set(row.id, { id: row.id, nama: row.nama, jenis: "" });
+          }
+        }
+        const daftar = [...unik.values()];
+        daftar.sort((a, b) => Number(b.jenis === "aplikasi") - Number(a.jenis === "aplikasi") || a.nama.localeCompare(b.nama, "id"));
+        setPihakHasil(daftar.slice(0, 12));
+        setMemuatPihak(false);
+      }).catch((err: unknown) => {
+        if (batal) return;
+        setError(err instanceof Error ? err.message : "Gagal mencari pelanggan");
+        setMemuatPihak(false);
       });
-  }, [jual]);
+    }, 250);
+    return () => {
+      batal = true;
+      clearTimeout(timer);
+    };
+  }, [cariPihak, pihakPilihan, jual]);
+
+  useEffect(() => {
+    if (!pihakPilihan || returId) {
+      setNotaHasil([]);
+      setMemuatNota(false);
+      return;
+    }
+    let batal = false;
+    setMemuatNota(true);
+    const tabel = jual ? "penjualan" : "pembelian";
+    const nomor = jual ? "nomor_nota" : "nomor_po";
+    const uang = jual ? "grand_total" : "total";
+    const pihakId = jual ? "pelanggan_id" : "supplier_id";
+    const kolom = jual
+      ? `id,${nomor},tanggal,${uang},bekon_po_id,kode_proyek,nama_pemilik`
+      : `id,${nomor},tanggal,${uang}`;
+    let q = db()
+      .from(tabel)
+      .select(kolom)
+      .eq(pihakId, pihakPilihan.id)
+      .order("tanggal", { ascending: false })
+      .limit(25);
+    const kata = cariNota.trim().replace(/[%_,]/g, "");
+    if (kata) {
+      const pola = `%${kata}%`;
+      q = jual
+        ? q.or(`${nomor}.ilike.${pola},kode_proyek.ilike.${pola},nama_pemilik.ilike.${pola}`)
+        : q.ilike(nomor, pola);
+    }
+    function keNota(row: Record<string, string | number | null>): NotaPilih {
+      const nomorNota = String(row[nomor] ?? "");
+      const bekon = jual ? (row.bekon_po_id ? String(row.bekon_po_id) : null) : null;
+      return {
+        id: String(row.id),
+        nomor: nomorNota,
+        tanggal: String(row.tanggal),
+        total: Number(row[uang]),
+        asal: asalNota(nomorNota, bekon),
+        proyek: jual ? labelProyek(row.kode_proyek ? String(row.kode_proyek) : "", row.nama_pemilik ? String(row.nama_pemilik) : "") : "",
+      };
+    }
+    Promise.resolve(q).then(async ({ data, error: err }) => {
+      if (batal) return;
+      if (err) {
+        setError(err.message);
+        setMemuatNota(false);
+        return;
+      }
+      const peta = new Map<string, NotaPilih>();
+      for (const row of (data ?? []) as Record<string, string | number | null>[]) {
+        const nota = keNota(row);
+        peta.set(nota.id, nota);
+      }
+      if (kata.length >= 2) {
+        const pola = `%${kata}%`;
+        const produk = await db().from("produk").select("id").or(`nama.ilike.${pola},kode_sku.ilike.${pola}`).limit(30);
+        if (produk.error) throw new Error(produk.error.message);
+        const produkId = (produk.data ?? []).map((item) => item.id);
+        if (produkId.length > 0) {
+          const relasi = jual
+            ? "penjualan!inner(id,nomor_nota,tanggal,grand_total,bekon_po_id,kode_proyek,nama_pemilik)"
+            : "pembelian!inner(id,nomor_po,tanggal,total)";
+          const bahan = await db()
+            .from(jual ? "penjualan_item" : "pembelian_item")
+            .select(relasi)
+            .in("produk_id", produkId)
+            .eq(jual ? "penjualan.pelanggan_id" : "pembelian.supplier_id", pihakPilihan.id)
+            .limit(40);
+          if (bahan.error) throw new Error(bahan.error.message);
+          for (const row of (bahan.data ?? []) as Record<string, unknown>[]) {
+            const induk = (jual ? row.penjualan : row.pembelian) as Record<string, string | number | null> | Record<string, string | number | null>[] | null;
+            const notaRow = Array.isArray(induk) ? induk[0] : induk;
+            if (!notaRow) continue;
+            const nota = keNota(notaRow);
+            if (!peta.has(nota.id)) peta.set(nota.id, nota);
+          }
+        }
+      }
+      if (batal) return;
+      const hasil = [...peta.values()].sort((a, b) => b.tanggal.localeCompare(a.tanggal) || b.nomor.localeCompare(a.nomor, "id")).slice(0, 25);
+      setNotaHasil(hasil);
+      if (kata && notaId && !hasil.some((nota) => nota.id === notaId)) {
+        setNotaId("");
+        setNotaAsal("");
+        setBaris([]);
+        setBarisNota("");
+      }
+      setMemuatNota(false);
+    }).catch((err: unknown) => {
+      if (batal) return;
+      setError(err instanceof Error ? err.message : "Gagal mencari nota");
+      setMemuatNota(false);
+    });
+    return () => { batal = true; };
+  }, [pihakPilihan, cariNota, jual, returId, notaId]);
 
   useEffect(() => {
     if (!notaId) {
       setBaris([]);
+      setBarisNota("");
       return;
     }
     const itemTable = jual ? "penjualan_item" : "pembelian_item";
@@ -110,7 +281,7 @@ export default function ReturPanel({ mode }: { mode: "jual" | "beli" }) {
     const itemFk = jual ? "penjualan_item_id" : "pembelian_item_id";
     const sedang = returId;
     Promise.all([
-      db().from(itemTable).select("id,produk_id,qty,harga_satuan,produk(nama)").eq(parent, notaId),
+      db().from(itemTable).select("id,produk_id,qty,satuan,harga_satuan,produk(nama,kode_sku)").eq(parent, notaId),
       db().from(returItem).select(`${itemFk},qty,retur_id`),
     ]).then(([items, retur]) => {
       const sudah = new Map<string, number>();
@@ -126,6 +297,7 @@ export default function ReturPanel({ mode }: { mode: "jual" | "beli" }) {
         }))
       );
       setQty(qtyAwal ?? {});
+      setBarisNota(notaId);
     });
   }, [notaId, jual, returId, sunting, qtyAwal]);
 
@@ -158,6 +330,10 @@ export default function ReturPanel({ mode }: { mode: "jual" | "beli" }) {
         setInfo("Retur tersimpan. Stok dan sisa tagihan sudah diperbarui.");
       }
       setNotaId("");
+      setCariPihak("");
+      setPihakPilihan(null);
+      setCariNota("");
+      setNotaHasil([]);
       setCatatan("");
       setReturId("");
       setTambah(false);
@@ -181,8 +357,25 @@ export default function ReturPanel({ mode }: { mode: "jual" | "beli" }) {
     setReturId("");
     setNomorRetur("");
     setPihakRetur("");
+    setCariPihak("");
+    setPihakPilihan(null);
+    setPihakHasil([]);
+    setCariNota("");
+    setNotaHasil([]);
     setQtyAwal(null);
     setTambah(true);
+  }
+
+  function pilihPihak(pihak: Pihak) {
+    setPihakPilihan(pihak);
+    setPihakRetur(pihak.nama);
+    setCariPihak(pihak.nama);
+    setPihakHasil([]);
+    setCariNota("");
+    setNotaId("");
+    setNotaAsal("");
+    setBaris([]);
+    setQty({});
   }
 
   async function bukaUbah(row: Riwayat) {
@@ -223,9 +416,6 @@ export default function ReturPanel({ mode }: { mode: "jual" | "beli" }) {
     setTambah(true);
   }
 
-  const daftarNota = notaId && !nota.some((n) => n.id === notaId)
-    ? [{ id: notaId, nomor: notaAsal || "Nota asal" }, ...nota]
-    : nota;
   const saring = Boolean(dari || sampai);
 
   const isiCetak = baris.filter((b) => Number(qty[b.id] || 0) > 0);
@@ -262,19 +452,99 @@ export default function ReturPanel({ mode }: { mode: "jual" | "beli" }) {
               {error && <p className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">{error}</p>}
               <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-2">
                 <label className="text-sm text-gray-600">
-                  Nota asal
-                  <select value={notaId} onChange={(e) => setNotaId(e.target.value)} disabled={Boolean(returId)} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 disabled:bg-gray-50">
-                    <option value="">Pilih nota</option>
-                    {daftarNota.map((n) => (
-                      <option key={n.id} value={n.id}>{n.nomor}</option>
-                    ))}
-                  </select>
+                  {jual ? "Pelanggan" : "Supplier"}
+                  {returId ? (
+                    <p className="mt-1 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-gray-900">{pihakRetur || "—"} · {notaAsal}</p>
+                  ) : (
+                    <input
+                      value={cariPihak}
+                      onChange={(e) => {
+                        const nilai = e.target.value;
+                        setCariPihak(nilai);
+                        if (pihakPilihan && nilai !== pihakPilihan.nama) {
+                          setPihakPilihan(null);
+                          setNotaId("");
+                          setNotaAsal("");
+                          setBaris([]);
+                          setQty({});
+                        }
+                      }}
+                      placeholder={jual ? "Ketik nama pelanggan" : "Ketik nama supplier"}
+                      className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2"
+                    />
+                  )}
                 </label>
                 <label className="text-sm text-gray-600">
                   Tanggal
                   <input type="date" value={tanggal} onChange={(e) => setTanggal(e.target.value)} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2" />
                 </label>
               </div>
+              {!returId && !pihakPilihan && memuatPihak && (
+                <p className="mb-4 rounded-lg bg-gray-50 px-3 py-2 text-sm text-gray-500">Mencari pelanggan yang masih punya piutang...</p>
+              )}
+              {!returId && !pihakPilihan && !memuatPihak && cariPihak.trim().length >= 2 && pihakHasil.length === 0 && (
+                <p className="mb-4 rounded-lg bg-gray-50 px-3 py-2 text-sm text-gray-500">Tidak ada pelanggan dengan sisa piutang untuk nama itu.</p>
+              )}
+              {!returId && pihakHasil.length > 0 && (
+                <div className="mb-4 max-h-48 overflow-y-auto rounded-lg border border-gray-200">
+                  {pihakHasil.map((pihak) => (
+                    <button key={pihak.id} type="button" onClick={() => pilihPihak(pihak)} className="block w-full border-t border-gray-100 px-3 py-2 text-left text-sm first:border-t-0 hover:bg-orange-50">
+                      <span className="font-medium text-gray-900">{pihak.nama}</span>
+                      {pihak.jenis === "aplikasi" && <span className="mt-0.5 block text-xs text-merek-biru-tua">Nota aplikasi, per proyek</span>}
+                      {pihak.jenis === "lama" && <span className="mt-0.5 block text-xs text-gray-500">Nota lama, sebelum aplikasi ini</span>}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {!returId && pihakPilihan && (
+                <div className="mb-4">
+                  <label className="text-sm text-gray-600">
+                    Nota {pihakPilihan.nama}
+                    <input
+                      value={cariNota}
+                      onChange={(e) => setCariNota(e.target.value)}
+                      placeholder={pihakPilihan.jenis === "aplikasi" ? "Ketik proyek, nomor JL, atau nama bahan" : "Ketik nomor nota atau nama bahan"}
+                      className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2"
+                    />
+                  </label>
+                  <p className="mt-1 text-xs text-gray-500">
+                    {pihakPilihan.jenis === "aplikasi"
+                      ? "Ini nota Bekon yang dibuat di aplikasi ini. Pencarian juga mencocokkan nama bahan."
+                      : pihakPilihan.jenis === "lama"
+                        ? "Ini nota lama dari sebelum aplikasi ini. Pencarian juga mencocokkan nama bahan."
+                        : "Daftar di bawah nota terbaru. Ketik nomor nota atau nama bahan."}
+                  </p>
+                  {memuatNota ? (
+                    <p className="mt-2 rounded-lg bg-gray-50 px-3 py-2 text-sm text-gray-500">Mencari nota...</p>
+                  ) : notaHasil.length === 0 ? (
+                    <p className="mt-2 rounded-lg bg-gray-50 px-3 py-2 text-sm text-gray-500">{cariNota.trim() ? "Tidak ada nota dengan nomor atau bahan itu." : "Tidak ada nota untuk nama ini."}</p>
+                  ) : (
+                    <div className="mt-2 max-h-52 overflow-y-auto rounded-lg border border-gray-200">
+                      {notaHasil.map((nota) => (
+                        <button
+                          key={nota.id}
+                          type="button"
+                          onClick={() => { setNotaId(nota.id); setNotaAsal(nota.nomor); setPihakRetur(nota.proyek || pihakPilihan.nama); setQty({}); }}
+                          className={`flex w-full items-center justify-between gap-3 border-t border-gray-100 px-3 py-2 text-left text-sm first:border-t-0 hover:bg-orange-50 ${nota.id === notaId ? "bg-orange-50" : ""}`}
+                        >
+                          <span>
+                            {nota.proyek && <span className="block font-medium text-gray-900">{nota.proyek}</span>}
+                            <span className={nota.proyek ? "text-gray-500" : "font-medium text-gray-900"}>{nota.nomor}</span>
+                            <span className="ml-2 text-gray-500">{nota.tanggal}</span>
+                            <span className={`ml-2 rounded px-1.5 py-0.5 text-[11px] ${nota.asal === "aplikasi" ? "bg-blue-50 text-merek-biru-tua" : "bg-gray-100 text-gray-600"}`}>
+                              {nota.asal === "aplikasi" ? "Aplikasi" : "Lama"}
+                            </span>
+                          </span>
+                          <span className="shrink-0 text-gray-800">{formatRp(nota.total)}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+              {notaId && barisNota === notaId && baris.length === 0 && (
+                <p className="mb-4 rounded-lg bg-gray-50 px-3 py-2 text-sm text-gray-500">Nota ini tidak punya rincian bahan.</p>
+              )}
               {baris.length > 0 && (
                 <table className="mb-4 w-full text-sm">
                   <thead>
@@ -289,7 +559,7 @@ export default function ReturPanel({ mode }: { mode: "jual" | "beli" }) {
                   <tbody>
                     {baris.map((b) => (
                       <tr key={b.id} className="border-t border-gray-100">
-                        <td className="py-2">{b.produk?.nama ?? "-"}</td>
+                        <td className="py-2">{namaBarang(b.produk)}{b.satuan ? ` (${b.satuan})` : ""}</td>
                         <td>{b.qty}</td>
                         <td>{b.sudah}</td>
                         <td>{formatRp(b.harga_satuan)}</td>
@@ -332,7 +602,7 @@ export default function ReturPanel({ mode }: { mode: "jual" | "beli" }) {
                   alamat={notaAsal ? `Nota asal ${notaAsal}` : undefined}
                   baris={isiCetak.map((b) => ({
                     key: b.id,
-                    nama: b.produk?.nama ?? "Barang",
+                    nama: namaBarang(b.produk),
                     qty: String(Number(qty[b.id] || 0)),
                     harga: formatRp(Number(b.harga_satuan)),
                     jumlah: formatRp(Number(qty[b.id] || 0) * Number(b.harga_satuan)),
