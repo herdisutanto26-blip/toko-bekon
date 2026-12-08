@@ -1964,7 +1964,7 @@ export default function PesananForm({
           </p>
         </div>
       )}
-      <div className="space-y-2 mb-4">
+      <div className="mb-4 space-y-3">
         {beli && !terkunci && (
           <p className="text-xs text-gray-500">
             Barang tidak sesuai: ubah nama, qty, atau harga. Tidak dikirim: tekan × pada baris. Ada barang tambahan: + Baris.
@@ -2006,7 +2006,8 @@ export default function PesananForm({
             );
           }
           return (
-            <div key={b.key} className={`grid grid-cols-2 items-end gap-2 ${kolomBeli} sm:items-center`}>
+            <div key={b.key} className="rounded-lg border border-gray-300 p-3">
+            <div className={`grid grid-cols-2 items-end gap-2 ${kolomBeli} sm:items-center`}>
               <div className="col-span-2 flex min-w-0 items-center gap-1 sm:col-span-1">
                 {bolehPindah && (
                   <input
@@ -2235,6 +2236,7 @@ export default function PesananForm({
                 </>
                 );
               })()}
+            </div>
             </div>
           );
         })}

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { db, rpc } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
@@ -23,6 +24,7 @@ function satu<T>(nilai: T | T[] | null | undefined): T | null {
 }
 
 export function PengingatKeputusan() {
+  const router = useRouter();
   const { user } = useAuth();
   const [stok, setStok] = useState<Stok[]>([]);
   const [pesanan, setPesanan] = useState<Pesanan[]>([]);
@@ -188,6 +190,12 @@ export function PengingatKeputusan() {
     setBuka(false);
   }
 
+  function bukaPesanan(id: string) {
+    tutup();
+    window.dispatchEvent(new CustomEvent("toko-buka-pesanan", { detail: id }));
+    router.push(`/pesanan-pembelian?buka=${id}`);
+  }
+
   return (
     <>
       <div className="no-print border-b border-amber-200 bg-amber-50 px-4 py-2 md:px-6">
@@ -210,15 +218,34 @@ export function PengingatKeputusan() {
             {masuk.length > 0 && (
               <div className="mb-4">
                 <p className="text-sm font-medium text-gray-900">Masuk pembelian ({masuk.length})</p>
-                <p className="mt-1 text-xs text-gray-500">Setujui di sini. Pesanan langsung menjadi nota, tanpa membuka pemesanan lagi.</p>
+                <p className="mt-1 text-xs text-gray-500">Klik nomornya untuk cek pesanan dulu. Setujui di sini kalau sudah cocok; nota tercatat otomatis.</p>
                 <div className="mt-2 space-y-2">
                   {masuk.map((item) => (
                     <div key={item.id} className="rounded-lg border border-orange-200 bg-orange-50 px-3 py-2 text-sm">
-                      <p className="font-medium text-gray-900">{item.nomor}{item.supplier ? ` · ${item.supplier}` : ""}</p>
-                      <p className="mt-0.5 text-xs text-gray-600">
-                        {formatRp(item.total)} · {labelCara(item.cara)}{item.oleh ? ` · diajukan ${item.oleh}` : ""}
-                      </p>
+                      <Link
+                        href={`/pesanan-pembelian?buka=${item.id}`}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          bukaPesanan(item.id);
+                        }}
+                        className="block rounded-md hover:bg-orange-100"
+                      >
+                        <p className="font-medium text-orange-800 underline">{item.nomor}{item.supplier ? ` · ${item.supplier}` : ""}</p>
+                        <p className="mt-0.5 text-xs text-gray-600">
+                          {formatRp(item.total)} · {labelCara(item.cara)}{item.oleh ? ` · diajukan ${item.oleh}` : ""}
+                        </p>
+                      </Link>
                       <div className="mt-2 flex justify-end gap-2">
+                        <Link
+                          href={`/pesanan-pembelian?buka=${item.id}`}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            bukaPesanan(item.id);
+                          }}
+                          className="rounded-lg border border-orange-300 bg-white px-3 py-1.5 text-xs font-medium text-orange-800"
+                        >
+                          Cek
+                        </Link>
                         <button type="button" onClick={() => { void kembalikanMasuk(item); }} disabled={sedang !== ""} className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 disabled:opacity-50">
                           Kembalikan
                         </button>
@@ -255,9 +282,9 @@ export function PengingatKeputusan() {
                     <Link
                       key={item.id}
                       href={`/pesanan-pembelian?buka=${item.id}`}
-                      onClick={() => {
-                        tutup();
-                        window.dispatchEvent(new CustomEvent("toko-buka-pesanan", { detail: item.id }));
+                      onClick={(e) => {
+                        e.preventDefault();
+                        bukaPesanan(item.id);
                       }}
                       className="flex items-center justify-between gap-3 rounded-lg border border-orange-200 bg-orange-50 px-3 py-2 text-sm"
                     >
