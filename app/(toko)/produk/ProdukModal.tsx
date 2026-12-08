@@ -180,8 +180,9 @@ function KemasanForm({
                   <input
                     value={row.satuan}
                     list="daftar-satuan-kemasan"
+                    autoFocus={row.id == null && row.satuan === ""}
                     onChange={(e) => onUbah(row.kunci, { satuan: e.target.value })}
-                    placeholder={namaStok || "kg"}
+                    placeholder="contoh: rol"
                     className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
                   />
                 </div>
@@ -198,7 +199,11 @@ function KemasanForm({
                   />
                 </div>
               </div>
-              {dasar ? (
+              {!row.satuan.trim() ? (
+                <p className="mt-2 text-xs text-gray-600">
+                  Isi nama satuan lain dulu, misalnya rol. Setelah itu isi konversinya. Contoh: 1 rol = 100 {namaStok || "satuan stok"}.
+                </p>
+              ) : dasar ? (
                 <p className="mt-2 text-xs text-gray-600">Satuan stok. 1 {nama} = 1 stok gudang. Harga jual di atas ikut harga jual utama.</p>
               ) : (
                 <div className="mt-2 space-y-2">
@@ -301,6 +306,9 @@ export default function ProdukModal({ editData, kategoriList, satuanList, onClos
 
   async function simpanKemasan(produkId: string, namaStok: string) {
     const toko = supabase.schema("toko");
+    if (kemasan.some((row) => !row.satuan.trim())) {
+      return "Nama satuan kemasan masih kosong. Isi misalnya rol, atau klik Hapus kemasan kalau baris itu tidak dipakai.";
+    }
     const siap = kemasan
       .map((row) => ({
         ...row,
@@ -419,8 +427,6 @@ export default function ProdukModal({ editData, kategoriList, satuanList, onClos
 
         {/* Body */}
         <div className="space-y-4 overflow-y-auto px-5 py-5">
-          {error && <p className="text-sm text-red-600 bg-red-50 px-3 py-2 rounded-lg">{error}</p>}
-
           <div>
             <label className="mb-1 block text-sm font-semibold text-gray-900">Nama Produk *</label>
             <input
@@ -601,20 +607,23 @@ export default function ProdukModal({ editData, kategoriList, satuanList, onClos
         </div>
 
         {/* Footer */}
-        <div className="flex shrink-0 justify-end gap-3 border-t border-gray-200 px-5 py-4">
-          <button
-            onClick={onClose}
-            className="px-4 py-2 text-sm text-gray-600 border border-gray-300 rounded-lg hover:bg-gray-50"
-          >
-            Batal
-          </button>
-          <button
-            onClick={handleSave}
-            disabled={saving}
-            className="px-4 py-2 text-sm bg-orange-600 text-white rounded-lg hover:bg-orange-700 disabled:opacity-50"
-          >
-            {saving ? "Menyimpan..." : "Simpan"}
-          </button>
+        <div className="shrink-0 border-t border-gray-200 px-5 py-4">
+          {error && <p className="mb-3 text-sm text-red-600 bg-red-50 px-3 py-2 rounded-lg">{error}</p>}
+          <div className="flex justify-end gap-3">
+            <button
+              onClick={onClose}
+              className="px-4 py-2 text-sm text-gray-600 border border-gray-300 rounded-lg hover:bg-gray-50"
+            >
+              Batal
+            </button>
+            <button
+              onClick={handleSave}
+              disabled={saving}
+              className="px-4 py-2 text-sm bg-orange-600 text-white rounded-lg hover:bg-orange-700 disabled:opacity-50"
+            >
+              {saving ? "Menyimpan..." : "Simpan"}
+            </button>
+          </div>
         </div>
       </div>
     </div>
