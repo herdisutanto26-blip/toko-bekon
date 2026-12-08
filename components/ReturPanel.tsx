@@ -222,7 +222,7 @@ export default function ReturPanel({ mode }: { mode: "jual" | "beli" }) {
         return;
       }
       const peta = new Map<string, NotaPilih>();
-      for (const row of (data ?? []) as Record<string, string | number | null>[]) {
+      for (const row of (data ?? []) as unknown as Record<string, string | number | null>[]) {
         const nota = keNota(row);
         peta.set(nota.id, nota);
       }
