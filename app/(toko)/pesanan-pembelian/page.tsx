@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import PesananForm from "@/components/PesananForm";
 import SaringTanggal from "@/components/SaringTanggal";
 import { db } from "@/lib/api";
-import { formatRp, pesanError } from "@/lib/format";
+import { formatRp, pesanError, todayIso } from "@/lib/format";
 
 type Pb = {
   id: string;
@@ -242,8 +242,9 @@ export default function PesananPembelianPage() {
   const tampil = kata
     ? rows.filter((row) => row.nomor_pb.toLowerCase().includes(kata) || (row.supplier?.nama ?? "").toLowerCase().includes(kata))
     : rows;
-  const siapAjukan = rows.filter((row) => catatan[row.id]?.siapAjukan);
-  const siapCetak = rows.filter((row) => row.persetujuan === "disetujui");
+  const hariIni = todayIso();
+  const siapAjukan = rows.filter((row) => catatan[row.id]?.siapAjukan && row.tanggal <= hariIni);
+  const siapCetak = rows.filter((row) => row.persetujuan === "disetujui" && row.tanggal <= hariIni);
 
   useEffect(() => {
     if (memuat || pengingatAwal.current || tambah || ubahId) return;
@@ -374,7 +375,10 @@ export default function PesananPembelianPage() {
         <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-black/40 p-4">
           <div className="mt-16 w-full max-w-lg rounded-xl bg-white p-5 shadow-xl">
             <div className="mb-3 flex items-start justify-between gap-3">
-              <h2 className="text-lg font-semibold text-gray-900">Pengingat pesanan</h2>
+              <div>
+                <h2 className="text-lg font-semibold text-gray-900">Pengingat pesanan</h2>
+                <p className="mt-1 text-sm text-gray-500">Pesanan yang tanggalnya belum tiba tidak ditampilkan.</p>
+              </div>
               <button type="button" onClick={() => setPengingat(false)} className="text-sm text-gray-500">Tutup</button>
             </div>
             {siapAjukan.length > 0 && (

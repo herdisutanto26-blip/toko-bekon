@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { db, rpc } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { formatRp, pesanError } from "@/lib/format";
+import { formatRp, pesanError, todayIso } from "@/lib/format";
 
 type Stok = { id: string; nomor: string; oleh: string; barang: string };
 type Pesanan = { id: string; nomor: string; supplier: string; oleh: string };
@@ -50,11 +50,13 @@ export function PengingatKeputusan() {
         .order("created_at");
       minta = ulang as unknown as typeof minta;
     }
+    const hariIni = todayIso();
     const pb = await db()
       .from("pesanan_pembelian")
       .select("id,nomor_pb,diajukan_oleh,supplier(nama)")
       .eq("status", "menunggu")
       .eq("persetujuan", "diajukan")
+      .lte("tanggal", hariIni)
       .order("tanggal", { ascending: false });
     const daftarStok = minta.error
       ? []
@@ -98,6 +100,7 @@ export function PengingatKeputusan() {
       .eq("status", "menunggu")
       .eq("persetujuan", "disetujui")
       .eq("masuk_status", "diajukan")
+      .lte("tanggal", hariIni)
       .order("tanggal", { ascending: false });
     const daftarMasuk = masukPb.error
       ? []
@@ -209,7 +212,7 @@ export function PengingatKeputusan() {
             <div className="mb-3 flex items-start justify-between gap-3">
               <div>
                 <h2 className="text-lg font-semibold text-gray-900">Keputusan menunggu</h2>
-                <p className="mt-1 text-sm text-gray-500">Muncul di semua menu supaya kepala toko tidak melewatkan permintaan.</p>
+                <p className="mt-1 text-sm text-gray-500">Muncul di semua menu supaya kepala toko tidak melewatkan permintaan. Pesanan pembelian yang tanggalnya belum tiba tidak ditampilkan.</p>
               </div>
               <button type="button" onClick={tutup} className="text-sm text-gray-500">Tutup</button>
             </div>
