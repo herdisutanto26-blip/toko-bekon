@@ -77,6 +77,7 @@ type Props = {
   namaAwal?: string;
   supplierAwal?: string;
   lapisan?: string;
+  salinan?: boolean;
   onClose: () => void;
   onSaved: (produkId: string) => void;
 };
@@ -105,17 +106,21 @@ function barisKemasan(k: ProdukKemasan): BarisKemasan {
   };
 }
 
-function kemasanAwal(editData: Produk | null): BarisKemasan[] {
+function kemasanAwal(editData: Produk | null, salinan = false): BarisKemasan[] {
   return [...(editData?.kemasan ?? [])]
     .sort((a, b) => a.satuan.localeCompare(b.satuan, "id"))
-    .map(barisKemasan);
+    .map((k) => {
+      const baris = barisKemasan(k);
+      if (!salinan) return baris;
+      return { ...baris, id: null, kunci: crypto.randomUUID() };
+    });
 }
 
-function nilaiAwal(editData: Produk | null, namaAwal = "", supplierAwal = "") {
+function nilaiAwal(editData: Produk | null, namaAwal = "", supplierAwal = "", salinan = false) {
   const pecah = pisahCatatan(editData?.keterangan ?? "");
   const sudahAda = Boolean(editData?.merek || editData?.spek || editData?.nama_supplier);
   return {
-    kode_sku: editData?.kode_sku ?? "",
+    kode_sku: salinan ? "" : (editData?.kode_sku ?? ""),
     nama: editData?.nama ?? namaAwal,
     merek: editData?.merek || pecah.merek,
     spek: editData?.spek || pecah.spek,
@@ -125,7 +130,7 @@ function nilaiAwal(editData: Produk | null, namaAwal = "", supplierAwal = "") {
     harga_beli: editData?.harga_beli ?? 0,
     harga_jual: editData?.harga_jual ?? 0,
     stok_minimum: editData?.stok_minimum ?? 0,
-    stok: editData?.stok ?? 0,
+    stok: salinan ? 0 : (editData?.stok ?? 0),
     punya_varian: editData?.punya_varian ?? false,
     keterangan: sudahAda ? (editData?.keterangan ?? "") : pecah.keterangan,
   };
@@ -256,16 +261,17 @@ function KemasanForm({
   );
 }
 
-export default function ProdukModal({ editData, kategoriList, satuanList, namaAwal = "", supplierAwal = "", lapisan = "z-50", onClose, onSaved }: Props) {
-  const [form, setForm] = useState(() => nilaiAwal(editData, namaAwal, supplierAwal));
-  const [kemasan, setKemasan] = useState<BarisKemasan[]>(() => kemasanAwal(editData));
+export default function ProdukModal({ editData, kategoriList, satuanList, namaAwal = "", supplierAwal = "", lapisan = "z-50", salinan = false, onClose, onSaved }: Props) {
+  const [form, setForm] = useState(() => nilaiAwal(editData, namaAwal, supplierAwal, salinan));
+  const [kemasan, setKemasan] = useState<BarisKemasan[]>(() => kemasanAwal(editData, salinan));
   const [supplierPilihan, setSupplierPilihan] = useState<string[]>([]);
-  const produkIdTersimpan = useRef<string | null>(editData?.id ?? null);
+  const produkIdTersimpan = useRef<string | null>(salinan ? null : (editData?.id ?? null));
   const [saving, setSaving] = useState(false);
   const [generatingSku, setGeneratingSku] = useState(false);
   const [error, setError] = useState("");
-  const skuOtomatis = useRef(editData?.kode_sku ?? "");
-  const skuTerkunci = useRef(Boolean(editData?.kode_sku));
+  const skuOtomatis = useRef(salinan ? "" : (editData?.kode_sku ?? ""));
+  const skuTerkunci = useRef(!salinan && Boolean(editData?.kode_sku));
+  const kemasanAsal = salinan ? [] : (editData?.kemasan ?? []);
 
   useEffect(() => {
     supabase.schema("toko").from("supplier").select("nama").eq("aktif", true).order("nama").limit(1000)
@@ -334,9 +340,9 @@ export default function ProdukModal({ editData, kategoriList, satuanList, namaAw
     const hanyaDasar = siap.length === 1
       && siap[0].satuan.toLowerCase() === namaStok.toLowerCase()
       && siap[0].id == null
-      && !(editData?.kemasan?.length);
+      && kemasanAsal.length === 0;
     if (siap.length === 0 || hanyaDasar) {
-      const hapusKosong = (editData?.kemasan ?? []).map((row) => row.id);
+      const hapusKosong = kemasanAsal.map((row) => row.id);
       if (hapusKosong.length === 0) return "";
       const { error } = await toko.from("produk_kemasan").delete().in("id", hapusKosong);
       return error?.message ?? "";
@@ -362,7 +368,7 @@ export default function ProdukModal({ editData, kategoriList, satuanList, namaAw
       }
     }
     const tetap = new Set(siap.map((row) => row.id).filter(Boolean));
-    const hapus = (editData?.kemasan ?? []).map((row) => row.id).filter((id) => !tetap.has(id));
+    const hapus = kemasanAsal.map((row) => row.id).filter((id) => !tetap.has(id));
     if (hapus.length === 0) return "";
     const { error } = await toko.from("produk_kemasan").delete().in("id", hapus);
     return error?.message ?? "";
@@ -385,7 +391,7 @@ export default function ProdukModal({ editData, kategoriList, satuanList, namaAw
       harga_beli: Number(form.harga_beli),
       harga_jual: Number(form.harga_jual),
       stok_minimum: Number(form.stok_minimum),
-      ...(editData ? {} : { stok: Number(form.stok) }),
+      ...(editData && !salinan ? {} : { stok: Number(form.stok) }),
       punya_varian: form.punya_varian,
       keterangan: form.keterangan.trim() || null,
       updated_at: new Date().toISOString(),
@@ -422,9 +428,16 @@ export default function ProdukModal({ editData, kategoriList, satuanList, namaAw
     <div className={`fixed inset-0 ${lapisan} flex items-end justify-center bg-black/40 p-3 sm:items-center sm:p-4`}>
       <div className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
         <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
-          <h2 className="font-semibold text-gray-900">
-            {editData ? "Edit Produk" : "Tambah Produk"}
-          </h2>
+          <div>
+            <h2 className="font-semibold text-gray-900">
+              {salinan ? "Duplikat Produk" : editData ? "Edit Produk" : "Tambah Produk"}
+            </h2>
+            {salinan && (
+              <p className="mt-1 text-xs text-gray-600">
+                Disalin dari {editData?.nama}. Ubah nama supaya tidak sama dengan barang asal. Stok mulai dari 0 dan SKU dibuat baru. Barang asal tidak berubah.
+              </p>
+            )}
+          </div>
           <button onClick={onClose} className="inline-flex h-10 w-10 items-center justify-center text-2xl leading-none text-gray-900" aria-label="Tutup">&times;</button>
         </div>
 
@@ -556,16 +569,16 @@ export default function ProdukModal({ editData, kategoriList, satuanList, namaAw
             </div>
             <div>
               <label className="mb-1 block text-sm font-semibold text-gray-900">
-                {editData ? "Stok saat ini" : "Stok awal"}
+                {editData && !salinan ? "Stok saat ini" : "Stok awal"}
               </label>
               <input
                 type="number"
                 value={form.stok}
                 onChange={(e) => set("stok", e.target.value)}
-                readOnly={!!editData}
+                readOnly={!!editData && !salinan}
                 className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400 read-only:bg-gray-50"
               />
-              {editData && <p className="mt-1 text-xs text-gray-500">Perubahan stok dicatat di menu Persediaan.</p>}
+              {editData && !salinan && <p className="mt-1 text-xs text-gray-500">Perubahan stok dicatat di menu Persediaan.</p>}
             </div>
           </div>
 

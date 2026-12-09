@@ -26,6 +26,26 @@ function formatRp(n: number) {
   return "Rp " + Math.round(Number(n) || 0).toLocaleString("id-ID");
 }
 
+/** Markup dari harga beli. Null bila harga beli belum ada. */
+function rasioMargin(jual: number, beli: number) {
+  if (!(beli > 0) || !Number.isFinite(jual)) return null;
+  return (jual - beli) / beli;
+}
+
+function TeksMargin({ jual, beli }: { jual: number; beli: number }) {
+  const rasio = rasioMargin(jual, beli);
+  if (rasio == null) return <span className="text-gray-400">-</span>;
+  const teks = new Intl.NumberFormat("id-ID", {
+    maximumFractionDigits: 1,
+    signDisplay: "exceptZero",
+  }).format(rasio * 100);
+  return (
+    <span className={rasio < 0 ? "font-semibold text-red-700" : "font-medium text-gray-900"}>
+      {teks}%
+    </span>
+  );
+}
+
 type EditHarga = { produkId: string; kemasanId: string | null; nilai: string };
 
 function kemasanUrut(p: Produk): ProdukKemasan[] {
@@ -50,6 +70,7 @@ export default function ProdukPage() {
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
   const [editData, setEditData] = useState<Produk | null>(null);
+  const [salinan, setSalinan] = useState(false);
   const [editHarga, setEditHarga] = useState<EditHarga | null>(null);
   const [pesanHarga, setPesanHarga] = useState("");
   const [pinTarget, setPinTarget] = useState<BarisProduk | null>(null);
@@ -138,12 +159,21 @@ export default function ProdukPage() {
   function handleTambah() {
     if (!bolehUbah) return;
     setEditData(null);
+    setSalinan(false);
     setModalOpen(true);
   }
 
   function handleEdit(p: Produk) {
     if (!bolehUbah) return;
     setEditData(p);
+    setSalinan(false);
+    setModalOpen(true);
+  }
+
+  function handleDuplikat(p: Produk) {
+    if (!bolehUbah || user?.latihan) return;
+    setEditData(p);
+    setSalinan(true);
     setModalOpen(true);
   }
 
@@ -277,6 +307,14 @@ export default function ProdukPage() {
     setEditHarga(null);
   }
 
+  function hargaJualTampil(p: BarisProduk, kemasanId: string | null, tersimpan: number) {
+    if (editHarga?.produkId === p.id && editHarga.kemasanId === kemasanId) {
+      const draf = Number(String(editHarga.nilai).replace(",", "."));
+      if (Number.isFinite(draf)) return draf;
+    }
+    return Number(tersimpan) || 0;
+  }
+
   function tampilHarga(p: BarisProduk, kemasan: ProdukKemasan | null, harga: number, satuanLabel: string, editorAktif: boolean) {
     const kemasanId = kemasan?.id ?? null;
     const aktif = editorAktif && editHarga?.produkId === p.id && editHarga.kemasanId === kemasanId;
@@ -394,6 +432,12 @@ export default function ProdukPage() {
                             <p key={k.id} className="flex flex-wrap items-center gap-x-1">
                               {lihatBeli && <span>beli {formatRp(Number(p.harga_beli) * konv)} · </span>}
                               {tampilHarga(p, k, k.harga_jual, `${k.satuan} · `, !layarMeja)}
+                              {lihatBeli && (
+                                <span>
+                                  {" · "}
+                                  <TeksMargin jual={hargaJualTampil(p, k.id, k.harga_jual)} beli={Number(p.harga_beli) * konv} />
+                                </span>
+                              )}
                             </p>
                           );
                         })}
@@ -402,6 +446,12 @@ export default function ProdukPage() {
                       <p className="flex flex-wrap items-center gap-x-1">
                         {lihatBeli && <span>Beli {formatRp(p.harga_beli)} · </span>}
                         {tampilHarga(p, null, p.harga_jual, "Jual ", !layarMeja)}
+                        {lihatBeli && (
+                          <span>
+                            {" · "}
+                            <TeksMargin jual={hargaJualTampil(p, null, p.harga_jual)} beli={Number(p.harga_beli)} />
+                          </span>
+                        )}
                       </p>
                     )}
                   </div>
@@ -415,6 +465,12 @@ export default function ProdukPage() {
                         className="flex-1 rounded-lg border border-orange-200 bg-orange-50 py-2.5 text-sm font-semibold text-orange-700"
                       >
                         Edit
+                      </button>
+                      <button
+                        onClick={() => handleDuplikat(p)}
+                        className="flex-1 rounded-lg border border-gray-300 bg-white py-2.5 text-sm font-semibold text-gray-800"
+                      >
+                        Duplikat
                       </button>
                       <button
                         onClick={() => mintaNonaktif(p)}
@@ -440,6 +496,7 @@ export default function ProdukPage() {
                   <th className="px-4 py-3 text-left font-semibold text-gray-900">Satuan</th>
                   {lihatBeli && <th className="px-4 py-3 text-right font-semibold text-gray-900">Harga Beli</th>}
                   <th className="px-4 py-3 text-right font-semibold text-gray-900">Harga Jual</th>
+                  {lihatBeli && <th className="px-4 py-3 text-right font-semibold text-gray-900">Margin</th>}
                   <th className="px-4 py-3 text-center font-semibold text-gray-900">Varian</th>
                   {bolehUbah && <th className="px-4 py-3 text-right font-semibold text-gray-900">Aksi</th>}
                 </tr>
@@ -496,6 +553,25 @@ export default function ProdukPage() {
                           tampilHarga(p, null, p.harga_jual, "", layarMeja)
                         )}
                       </td>
+                      {lihatBeli && (
+                        <td className="px-4 py-3 text-right">
+                          {kemasan.length > 1 ? (
+                            <div className="space-y-0.5">
+                              {kemasan.map((k) => {
+                                const konv = Number(k.konversi) > 0 ? Number(k.konversi) : 1;
+                                const jual = hargaJualTampil(p, k.id, k.harga_jual);
+                                return (
+                                  <div key={k.id}>
+                                    <TeksMargin jual={jual} beli={Number(p.harga_beli) * konv} />
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <TeksMargin jual={hargaJualTampil(p, null, p.harga_jual)} beli={Number(p.harga_beli)} />
+                          )}
+                        </td>
+                      )}
                       <td className="px-4 py-3 text-center">
                         {p.punya_varian ? (
                           <span className="rounded-full bg-blue-100 px-2 py-0.5 text-xs font-semibold text-blue-800">Ya</span>
@@ -510,6 +586,12 @@ export default function ProdukPage() {
                             className="mr-3 text-sm font-semibold text-orange-700 hover:underline"
                           >
                             Edit
+                          </button>
+                          <button
+                            onClick={() => handleDuplikat(p)}
+                            className="mr-3 text-sm font-semibold text-gray-800 hover:underline"
+                          >
+                            Duplikat
                           </button>
                           <button
                             onClick={() => mintaNonaktif(p)}
@@ -562,10 +644,11 @@ export default function ProdukPage() {
       {modalOpen && (
         <ProdukModal
           editData={editData}
+          salinan={salinan}
           kategoriList={kategoriList}
           satuanList={satuanList}
-          onClose={() => setModalOpen(false)}
-          onSaved={() => { setModalOpen(false); fetchData(); }}
+          onClose={() => { setModalOpen(false); setSalinan(false); }}
+          onSaved={() => { setModalOpen(false); setSalinan(false); fetchData(); }}
         />
       )}
     </div>
