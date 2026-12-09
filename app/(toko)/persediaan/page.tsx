@@ -19,6 +19,7 @@ type Barang = {
   stok: number;
   harga_beli: number;
   harga_jual: number;
+  aktif?: boolean;
   satuan: { nama: string } | { nama: string }[] | null;
   kemasan: Kemasan[] | Kemasan | null;
 };

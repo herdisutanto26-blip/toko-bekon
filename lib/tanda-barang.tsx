@@ -84,8 +84,8 @@ export function muatJejakBarang() {
 }
 
 /** Stok 0 tidak aktif: kosong dan tidak ada beli/jual sejak 2026. Stok ada tidak aktif: stok masih ada, belum pernah keluar. */
-export function tandaBarang(item: { id: string; stok: number }, jejak: JejakBarang | null) {
-  const stok = Number(item.stok);
+export function tandaBarang(item: { id: string; stok?: number | null }, jejak: JejakBarang | null) {
+  const stok = Number(item.stok ?? 0);
   if (!jejak) return { referensi: false, belumKeluar: false };
   const terakhir = jejak.terakhir.get(item.id);
   return {
