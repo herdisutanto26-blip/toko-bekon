@@ -74,8 +74,11 @@ type Props = {
   editData: Produk | null;
   kategoriList: KategoriProduk[];
   satuanList: Satuan[];
+  namaAwal?: string;
+  supplierAwal?: string;
+  lapisan?: string;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (produkId: string) => void;
 };
 
 function teksDesimal(nilai: number) {
@@ -108,15 +111,15 @@ function kemasanAwal(editData: Produk | null): BarisKemasan[] {
     .map(barisKemasan);
 }
 
-function nilaiAwal(editData: Produk | null) {
+function nilaiAwal(editData: Produk | null, namaAwal = "", supplierAwal = "") {
   const pecah = pisahCatatan(editData?.keterangan ?? "");
   const sudahAda = Boolean(editData?.merek || editData?.spek || editData?.nama_supplier);
   return {
     kode_sku: editData?.kode_sku ?? "",
-    nama: editData?.nama ?? "",
+    nama: editData?.nama ?? namaAwal,
     merek: editData?.merek || pecah.merek,
     spek: editData?.spek || pecah.spek,
-    nama_supplier: editData?.nama_supplier || pecah.supplier,
+    nama_supplier: editData?.nama_supplier || pecah.supplier || supplierAwal,
     kategori_id: editData?.kategori_id ?? "",
     satuan_id: editData?.satuan_id ?? "",
     harga_beli: editData?.harga_beli ?? 0,
@@ -253,8 +256,8 @@ function KemasanForm({
   );
 }
 
-export default function ProdukModal({ editData, kategoriList, satuanList, onClose, onSaved }: Props) {
-  const [form, setForm] = useState(() => nilaiAwal(editData));
+export default function ProdukModal({ editData, kategoriList, satuanList, namaAwal = "", supplierAwal = "", lapisan = "z-50", onClose, onSaved }: Props) {
+  const [form, setForm] = useState(() => nilaiAwal(editData, namaAwal, supplierAwal));
   const [kemasan, setKemasan] = useState<BarisKemasan[]>(() => kemasanAwal(editData));
   const [supplierPilihan, setSupplierPilihan] = useState<string[]>([]);
   const produkIdTersimpan = useRef<string | null>(editData?.id ?? null);
@@ -412,11 +415,11 @@ export default function ProdukModal({ editData, kategoriList, satuanList, onClos
       setError(gagalKemasan);
       return;
     }
-    onSaved();
+    onSaved(produkId);
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-3 sm:items-center sm:p-4">
+    <div className={`fixed inset-0 ${lapisan} flex items-end justify-center bg-black/40 p-3 sm:items-center sm:p-4`}>
       <div className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
         <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
           <h2 className="font-semibold text-gray-900">

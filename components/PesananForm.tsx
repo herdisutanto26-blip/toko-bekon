@@ -16,7 +16,9 @@ import {
 } from "@/lib/frekuensi-keluar";
 import { kompresFoto, urlFoto, type FotoLampiran } from "@/lib/foto";
 import { angkaUang, formatRp, pesanError, todayIso } from "@/lib/format";
-import { useAuth } from "@/lib/auth";
+import { bolehUbahMaster, useAuth } from "@/lib/auth";
+import type { KategoriProduk, Satuan } from "@/lib/types";
+import ProdukModal from "@/app/(toko)/produk/ProdukModal";
 
 type Kemasan = { id?: string; satuan: string; harga_jual: number; konversi: number | null };
 type ProdukRingkas = {
@@ -77,8 +79,35 @@ function barisKosong(key: string): Baris {
   return { key, produk_id: "", satuan: "", konversi: "1", qty: "1", harga: "", stokProgram: "", stokFisik: "" };
 }
 
+function muatProdukRingkas() {
+  return semua<ProdukRingkas>((dari, sampai) =>
+    db()
+      .from("produk")
+      .select("id,nama,kode_sku,harga_jual,harga_beli,stok,satuan(nama),kategori:kategori_id(nama),kemasan:produk_kemasan(id,satuan,harga_jual,konversi)")
+      .eq("aktif", true)
+      .order("nama")
+      .range(dari, sampai)
+  );
+}
+
 function teksAngka(nilai: number) {
   return new Intl.NumberFormat("id-ID", { maximumFractionDigits: 2 }).format(nilai);
+}
+
+/** Markup harga jual terhadap harga beli, mis. +47,1%. */
+function teksMargin(rasio: number | null) {
+  if (rasio == null || !Number.isFinite(rasio)) return null;
+  const teks = new Intl.NumberFormat("id-ID", {
+    maximumFractionDigits: 1,
+    signDisplay: "exceptZero",
+  }).format(rasio * 100);
+  return `${teks}%`;
+}
+
+function kelasMargin(rasio: number | null, min: number, max: number) {
+  if (rasio == null || rasio < min) return "text-red-700";
+  if (rasio > max) return "text-amber-800";
+  return "text-emerald-800";
 }
 
 function teksKonversi(satuan: string, konversi: number, satuanStok: string) {
@@ -169,6 +198,7 @@ function CariBarang({
   produkId,
   satuan,
   onPilih,
+  onTambah,
   kunci = false,
   className = "col-span-6",
 }: {
@@ -176,6 +206,7 @@ function CariBarang({
   produkId: string;
   satuan: string;
   onPilih: (pilihan: Pilihan | null) => void;
+  onTambah?: (nama: string) => void;
   kunci?: boolean;
   className?: string;
 }) {
@@ -205,11 +236,20 @@ function CariBarang({
     }
     return baris.slice(0, 24);
   }, [produk, kata]);
+  const namaSudahAda = kata.length > 0 && produk.some((item) => item.nama.trim().toLowerCase() === kata);
+  const bolehTambah = Boolean(onTambah) && !kunci && kata.length >= 2 && !namaSudahAda;
 
   function pilih(pilihan: Pilihan) {
     onPilih(pilihan);
     setTeks(labelPilihan(pilihan));
     setBuka(false);
+  }
+
+  function tambahBaru() {
+    if (!onTambah || !bolehTambah) return;
+    const nama = teks.trim();
+    setBuka(false);
+    onTambah(nama);
   }
 
   useLayoutEffect(() => {
@@ -236,25 +276,37 @@ function CariBarang({
   const menu = buka && kotak ? createPortal(
     <div
       style={{ top: kotak.top, bottom: kotak.bottom, left: kotak.left, width: kotak.width }}
-      className="fixed z-[70] max-h-60 overflow-auto rounded-lg border border-gray-200 bg-white shadow-lg"
+      className="fixed z-[70] flex max-h-72 flex-col overflow-hidden rounded-lg border border-gray-200 bg-white shadow-lg"
     >
-      {kata.length < 1 ? (
-        <p className="px-3 py-2 text-xs text-gray-500">Ketik untuk menyaring barang.</p>
-      ) : hasil.length === 0 ? (
-        <p className="px-3 py-2 text-xs text-gray-500">Tidak ada barang dengan kata itu.</p>
-      ) : (
-        hasil.map((pilihan, i) => (
-          <button
-            key={`${pilihan.id}:${pilihan.satuan}`}
-            type="button"
-            onMouseDown={(e) => e.preventDefault()}
-            onMouseEnter={() => setAktif(i)}
-            onClick={() => pilih(pilihan)}
-            className={`block w-full px-3 py-2 text-left text-sm ${i === aktif ? "bg-orange-50" : "hover:bg-gray-50"}`}
-          >
-            {labelPilihan(pilihan)}
-          </button>
-        ))
+      <div className="overflow-auto">
+        {kata.length < 1 ? (
+          <p className="px-3 py-2 text-xs text-gray-500">Ketik untuk menyaring barang.</p>
+        ) : hasil.length === 0 ? (
+          <p className="px-3 py-2 text-xs text-gray-500">Tidak ada barang dengan kata itu.</p>
+        ) : (
+          hasil.map((pilihan, i) => (
+            <button
+              key={`${pilihan.id}:${pilihan.satuan}`}
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onMouseEnter={() => setAktif(i)}
+              onClick={() => pilih(pilihan)}
+              className={`block w-full px-3 py-2 text-left text-sm ${i === aktif ? "bg-orange-50" : "hover:bg-gray-50"}`}
+            >
+              {labelPilihan(pilihan)}
+            </button>
+          ))
+        )}
+      </div>
+      {bolehTambah && (
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={tambahBaru}
+          className="shrink-0 border-t border-orange-100 bg-orange-50 px-3 py-2 text-left text-sm font-medium text-orange-800 hover:bg-orange-100"
+        >
+          + Tambah bahan baru: {teks.trim()}
+        </button>
       )}
     </div>,
     document.body
@@ -292,6 +344,9 @@ function CariBarang({
           } else if (e.key === "Enter" && buka && hasil[aktif]) {
             e.preventDefault();
             pilih(hasil[aktif]);
+          } else if (e.key === "Enter" && buka && bolehTambah && hasil.length === 0) {
+            e.preventDefault();
+            tambahBaru();
           } else if (e.key === "Escape") setBuka(false);
         }}
         placeholder="Ketik nama atau SKU barang"
@@ -455,6 +510,9 @@ export default function PesananForm({
 }) {
   const { user } = useAuth();
   const [produk, setProduk] = useState<ProdukRingkas[]>([]);
+  const [kategoriProduk, setKategoriProduk] = useState<KategoriProduk[]>([]);
+  const [satuanProduk, setSatuanProduk] = useState<Satuan[]>([]);
+  const [tambahBahan, setTambahBahan] = useState<{ key: string; nama: string } | null>(null);
   const [pihak, setPihak] = useState<Pihak[]>([]);
   const [pihakId, setPihakId] = useState("");
   const [tanggal, setTanggal] = useState(todayIso());
@@ -517,14 +575,13 @@ export default function PesananForm({
   }, []);
 
   useEffect(() => {
-    semua<ProdukRingkas>((dari, sampai) =>
-      db()
-        .from("produk")
-        .select("id,nama,kode_sku,harga_jual,harga_beli,stok,satuan(nama),kategori:kategori_id(nama),kemasan:produk_kemasan(id,satuan,harga_jual,konversi)")
-        .eq("aktif", true)
-        .order("nama")
-        .range(dari, sampai)
-    ).then(setProduk);
+    void muatProdukRingkas().then(setProduk);
+    void db().from("kategori_produk").select("id,nama,keterangan,created_at").order("nama").then(({ data }) => {
+      setKategoriProduk((data ?? []) as KategoriProduk[]);
+    });
+    void db().from("satuan").select("id,nama").order("nama").then(({ data }) => {
+      setSatuanProduk((data ?? []) as Satuan[]);
+    });
     void (async () => {
       if (!beli) {
         setPihak(await semua<Pihak>((dari, sampai) =>
@@ -939,6 +996,11 @@ export default function PesananForm({
       namaKategori: item?.kategori?.nama,
       namaProduk: item?.nama,
     });
+    const acuanBeli = saranJual.acuan;
+    const marginJual =
+      acuanBeli != null && acuanBeli > 0 && jualSekarang > 0
+        ? (jualSekarang - acuanBeli) / acuanBeli
+        : null;
     return {
       data,
       harga,
@@ -956,6 +1018,7 @@ export default function PesananForm({
       beliMax,
       beliTerakhir,
       jualSekarang,
+      marginJual,
       saranJual,
     };
   }
@@ -1826,6 +1889,32 @@ export default function PesananForm({
     window.print();
   }
 
+  async function selesaiTambahBahan(produkId: string) {
+    const kunci = tambahBahan?.key;
+    setTambahBahan(null);
+    try {
+      const data = await muatProdukRingkas();
+      setProduk(data);
+      if (!kunci) return;
+      const item = data.find((p) => p.id === produkId);
+      if (!item) return;
+      const semuaPilihan = daftarPilihan(item);
+      const pilihan = semuaPilihan.find((p) => item.satuan?.nama && p.satuan.toLowerCase() === item.satuan.nama.toLowerCase())
+        ?? semuaPilihan[0];
+      if (!pilihan) return;
+      setBaris((rows) => rows.map((r) => r.key === kunci ? {
+        ...r,
+        produk_id: pilihan.id,
+        satuan: pilihan.satuan,
+        konversi: String(pilihan.konversi),
+        harga: String(angkaUang(pilihan.hargaBeli)),
+        stokFisik: "",
+      } : r));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Bahan tersimpan, tetapi daftar produk gagal dimuat ulang.");
+    }
+  }
+
   if (!siap) return <p className="text-sm text-gray-500">Memuat pesanan...</p>;
 
   return (
@@ -1967,7 +2056,7 @@ export default function PesananForm({
       <div className="mb-4 space-y-3">
         {beli && !terkunci && (
           <p className="text-xs text-gray-500">
-            Barang tidak sesuai: ubah nama, qty, atau harga. Tidak dikirim: tekan × pada baris. Ada barang tambahan: + Baris.
+            Barang tidak sesuai: ubah nama, qty, atau harga. Tidak dikirim: tekan × pada baris. Ada barang tambahan: + Baris. Nama belum ada di daftar: ketik lalu pilih Tambah bahan baru.
           </p>
         )}
         {bolehPindah && (
@@ -2020,7 +2109,15 @@ export default function PesananForm({
                     className="h-4 w-4 shrink-0 accent-orange-600"
                   />
                 )}
-                <CariBarang produk={produk} produkId={b.produk_id} satuan={b.satuan} kunci={terkunci} onPilih={pilihBarang} className="min-w-0 flex-1" />
+                <CariBarang
+                  produk={produk}
+                  produkId={b.produk_id}
+                  satuan={b.satuan}
+                  kunci={terkunci}
+                  onPilih={pilihBarang}
+                  onTambah={!terkunci && !user?.latihan && bolehUbahMaster(user) ? (nama) => setTambahBahan({ key: b.key, nama }) : undefined}
+                  className="min-w-0 flex-1"
+                />
                 {!terkunci && (
                   <button type="button" onClick={() => setBaris((rows) => rows.filter((r) => r.key !== b.key))} className="inline-flex h-10 w-10 shrink-0 items-center justify-center text-xl text-gray-400 sm:hidden" aria-label="Hapus">×</button>
                 )}
@@ -2060,6 +2157,7 @@ export default function PesananForm({
                 const tunggu = menungguProduk.includes(b.produk_id);
                 const bukti = fotoBaris(b.produk_id);
                 const keluar = lihatFrekuensi ? ringkasFrekuensi(b) : null;
+                const marginTeks = keluar ? teksMargin(keluar.marginJual) : null;
                 const itemKartu = produk.find((p) => p.id === b.produk_id);
                 return (
                   <>
@@ -2134,6 +2232,14 @@ export default function PesananForm({
                                 Harga PB sekarang: <span className="font-semibold">{formatRp(keluar.hargaPb)}</span>
                                 {" · "}harga jual sekarang:{" "}
                                 <span className="font-semibold">{formatRp(keluar.jualSekarang)}</span>
+                                {marginTeks && (
+                                  <span
+                                    className={`font-semibold ${kelasMargin(keluar.marginJual, keluar.saranJual.band.min, keluar.saranJual.band.max)}`}
+                                    title={keluar.saranJual.acuan != null ? `Margin dari harga beli terbaru ${formatRp(keluar.saranJual.acuan)}` : undefined}
+                                  >
+                                    {" "}({marginTeks})
+                                  </span>
+                                )}
                                 <br />
                                 {keluar.saranJual.saran == null ? (
                                   <>Saran jual: belum bisa dihitung.</>
@@ -2714,6 +2820,19 @@ export default function PesananForm({
           produk={produk}
           nilaiStokProgram={nilaiStokProgram}
         />
+      )}
+      {tambahBahan && createPortal(
+        <ProdukModal
+          editData={null}
+          namaAwal={tambahBahan.nama}
+          supplierAwal={pihak.find((p) => p.id === pihakId)?.nama ?? ""}
+          kategoriList={kategoriProduk}
+          satuanList={satuanProduk}
+          lapisan="z-[80]"
+          onClose={() => setTambahBahan(null)}
+          onSaved={(produkId) => { void selesaiTambahBahan(produkId); }}
+        />,
+        document.body
       )}
     </div>
   );
