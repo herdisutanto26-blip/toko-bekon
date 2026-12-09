@@ -7,6 +7,7 @@ import { hashPin, semua } from "@/lib/api";
 import { pesanError } from "@/lib/format";
 import { bolehLihatHargaBeli, bolehUbahMaster, useAuth } from "@/lib/auth";
 import type { Produk, ProdukKemasan, KategoriProduk, Satuan } from "@/lib/types";
+import { LencanaBarang, muatJejakBarang, tandaBarang, TombolSaringTanda, type JejakBarang, type SaringTanda } from "@/lib/tanda-barang";
 import ProdukModal from "./ProdukModal";
 
 type BarisProduk = Produk & { supplierNama: string };
@@ -63,6 +64,8 @@ export default function ProdukPage() {
   const bolehUbah = bolehUbahMaster(user);
   const lihatBeli = bolehLihatHargaBeli(user);
   const [produkList, setProdukList] = useState<BarisProduk[]>([]);
+  const [jejak, setJejak] = useState<JejakBarang | null>(null);
+  const [saring, setSaring] = useState<SaringTanda | null>(null);
   const [kategoriList, setKategoriList] = useState<KategoriProduk[]>([]);
   const [satuanList, setSatuanList] = useState<Satuan[]>([]);
   const [search, setSearch] = useState("");
@@ -85,7 +88,7 @@ export default function ProdukPage() {
   async function fetchData() {
     setLoading(true);
     const toko = supabase.schema("toko");
-    const [produk, { data: kategori }, { data: satuan }, kemasan, beli] = await Promise.all([
+    const [produk, referensiMentah, { data: kategori }, { data: satuan }, kemasan, beli] = await Promise.all([
       semua<Produk>((dari, sampai) =>
         toko
           .from("produk")
@@ -94,6 +97,14 @@ export default function ProdukPage() {
           .order("nama")
           .range(dari, sampai)
       ),
+      semua<Produk>((dari, sampai) =>
+        toko
+          .from("produk")
+          .select("*, kategori_produk(id,nama), satuan(id,nama)")
+          .eq("aktif", false)
+          .order("nama")
+          .range(dari, sampai)
+      ).catch(() => [] as Produk[]),
       toko.from("kategori_produk").select("*").order("nama"),
       toko.from("satuan").select("*").order("nama"),
       semua<ProdukKemasan>((dari, sampai) =>
@@ -125,7 +136,9 @@ export default function ProdukPage() {
       ada.add(nama);
       petaSupplier.set(baris.produk_id, ada);
     }
-    setProdukList(produk.map((p) => ({
+    const gabung = [...produk, ...referensiMentah]
+      .sort((a, b) => a.nama.localeCompare(b.nama, "id"));
+    setProdukList(gabung.map((p) => ({
       ...p,
       kemasan: grup.get(p.id) ?? [],
       supplierNama: (p.nama_supplier ?? "").trim() || namaSupplier(petaSupplier, p.id),
@@ -138,6 +151,10 @@ export default function ProdukPage() {
   useEffect(() => { fetchData(); }, []);
 
   useEffect(() => {
+    muatJejakBarang().then(setJejak).catch(() => {});
+  }, []);
+
+  useEffect(() => {
     const mq = window.matchMedia("(min-width: 768px)");
     const sinkron = () => setLayarMeja(mq.matches);
     sinkron();
@@ -146,6 +163,9 @@ export default function ProdukPage() {
   }, []);
 
   const filtered = produkList.filter((p) => {
+    const tanda = tandaBarang(p, jejak);
+    if (saring === "stok0" && !tanda.referensi) return false;
+    if (saring === "stokAda" && !tanda.belumKeluar) return false;
     const kata = search.toLowerCase();
     const matchSearch = p.nama.toLowerCase().includes(kata) ||
       (p.kode_sku ?? "").toLowerCase().includes(kata) ||
@@ -155,6 +175,14 @@ export default function ProdukPage() {
     const matchKategori = filterKategori ? p.kategori_id === filterKategori : true;
     return matchSearch && matchKategori;
   });
+
+  const jumlahSaring = (() => {
+    if (!saring || !jejak) return null;
+    return produkList.filter((p) => {
+      const tanda = tandaBarang(p, jejak);
+      return saring === "stok0" ? tanda.referensi : tanda.belumKeluar;
+    }).length;
+  })();
 
   function handleTambah() {
     if (!bolehUbah) return;
@@ -391,6 +419,10 @@ export default function ProdukPage() {
           ))}
         </select>
       </div>
+      <TombolSaringTanda nilai={saring} onUbah={setSaring} jumlah={jumlahSaring} />
+      {saring && jejak == null && (
+        <p className="mb-3 text-sm text-gray-500">Membaca riwayat transaksi semua bahan...</p>
+      )}
       {bolehUbah && (
         <p className="mb-3 text-sm font-medium text-gray-700">Klik angka di kolom Harga Jual untuk mengubahnya. Enter menyimpan, Esc membatalkan.</p>
       )}
@@ -408,11 +440,19 @@ export default function ProdukPage() {
               const satuan = kemasan.length > 1
                 ? kemasan.map((k) => k.satuan).join(", ")
                 : (p.satuan as Satuan)?.nama ?? "-";
+              const tanda = tandaBarang(p, jejak);
               return (
-                <article key={p.id} className="rounded-xl border border-gray-200 bg-white p-4">
+                <article key={p.id} className={`rounded-xl border p-4 ${tanda.belumKeluar ? "border-red-200 bg-red-50" : tanda.referensi ? "border-amber-200 bg-amber-50" : "border-gray-200 bg-white"}`}>
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="text-base font-bold leading-snug text-gray-900">{p.nama}</p>
+                      <p className="text-base font-bold leading-snug text-gray-900">
+                        {p.nama}
+                        <LencanaBarang
+                          referensi={tanda.referensi}
+                          belumKeluar={tanda.belumKeluar}
+                          onSaring={(jenis) => setSaring((sekarang) => sekarang === jenis ? null : jenis)}
+                        />
+                      </p>
                       {(p.merek || p.spek) && (
                         <p className="mt-1 text-sm font-medium text-gray-800">{[p.merek, p.spek].filter(Boolean).join(" · ")}</p>
                       )}
@@ -472,12 +512,14 @@ export default function ProdukPage() {
                       >
                         Duplikat
                       </button>
-                      <button
-                        onClick={() => mintaNonaktif(p)}
-                        className="flex-1 rounded-lg border border-red-200 bg-red-50 py-2.5 text-sm font-semibold text-red-700"
-                      >
-                        Nonaktif
-                      </button>
+                      {p.aktif && (
+                        <button
+                          onClick={() => mintaNonaktif(p)}
+                          className="flex-1 rounded-lg border border-red-200 bg-red-50 py-2.5 text-sm font-semibold text-red-700"
+                        >
+                          Nonaktif
+                        </button>
+                      )}
                     </div>
                   )}
                 </article>
@@ -504,11 +546,19 @@ export default function ProdukPage() {
               <tbody className="divide-y divide-gray-100">
                 {filtered.map((p) => {
                   const kemasan = kemasanUrut(p);
+                  const tanda = tandaBarang(p, jejak);
                   return (
-                    <tr key={p.id} className="hover:bg-gray-50">
+                    <tr key={p.id} className={tanda.belumKeluar ? "bg-red-50 hover:bg-red-100" : tanda.referensi ? "bg-amber-50 hover:bg-amber-100" : "hover:bg-gray-50"}>
                       <td className="px-4 py-3 font-mono text-sm font-medium text-gray-800">{p.kode_sku ?? "-"}</td>
                       <td className="px-4 py-3 font-semibold text-gray-900">
-                        {p.nama}
+                        <span className="inline-flex flex-wrap items-center">
+                          {p.nama}
+                          <LencanaBarang
+                          referensi={tanda.referensi}
+                          belumKeluar={tanda.belumKeluar}
+                          onSaring={(jenis) => setSaring((sekarang) => sekarang === jenis ? null : jenis)}
+                        />
+                        </span>
                         {(p.merek || p.spek) && (
                           <p className="mt-0.5 text-xs font-medium text-gray-600">{[p.merek, p.spek].filter(Boolean).join(" · ")}</p>
                         )}
@@ -593,12 +643,14 @@ export default function ProdukPage() {
                           >
                             Duplikat
                           </button>
-                          <button
-                            onClick={() => mintaNonaktif(p)}
-                            className="text-sm font-semibold text-red-700 hover:underline"
-                          >
-                            Nonaktif
-                          </button>
+                          {p.aktif && (
+                            <button
+                              onClick={() => mintaNonaktif(p)}
+                              className="text-sm font-semibold text-red-700 hover:underline"
+                            >
+                              Nonaktif
+                            </button>
+                          )}
                         </td>
                       )}
                     </tr>
