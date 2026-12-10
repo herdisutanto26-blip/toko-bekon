@@ -34,6 +34,11 @@ const AKUN_KAS = [
 ];
 
 type Bayar = { nomor: string; tanggal: string; nama: string; akun: string; jumlah: number };
+type MentahLunas = {
+  tanggal: string;
+  jumlah: number;
+  pembelian: { nomor_po: string; supplier: { nama: string } | null } | { nomor_po: string; supplier: { nama: string } | null }[] | null;
+};
 type MentahBayar = {
   nomor: string;
   tanggal: string;
@@ -82,6 +87,20 @@ function susunPembayaran(rows: MentahBayar[]) {
       jumlah: daftar.reduce((total, [, nilai]) => total + nilai, 0),
     };
   }).sort((a, b) => b.tanggal.localeCompare(a.tanggal) || b.nomor.localeCompare(a.nomor));
+}
+
+function barisPotonganIpos(rows: MentahLunas[]): Bayar[] {
+  return rows.flatMap((row) => {
+    const beli = Array.isArray(row.pembelian) ? row.pembelian[0] : row.pembelian;
+    if (!beli?.nomor_po) return [];
+    return [{
+      nomor: beli.nomor_po,
+      tanggal: row.tanggal,
+      nama: beli.supplier?.nama || "—",
+      akun: "Potongan iPOS",
+      jumlah: Number(row.jumlah) || 0,
+    }];
+  });
 }
 
 export default function Tagihan({ mode }: { mode: "piutang" | "hutang" }) {
@@ -161,15 +180,31 @@ export default function Tagihan({ mode }: { mode: "piutang" | "hutang" }) {
     const saring = piutang
       ? 'keterangan.ilike."%Pembayaran Piutang%",keterangan.ilike."%Pelunasan piutang%"'
       : 'keterangan.ilike."%Pembayaran Hutang%",keterangan.ilike."%Pelunasan hutang%"';
-    semua<MentahBayar>((dari, sampai) =>
+    const jurnal = semua<MentahBayar>((dari, sampai) =>
       db()
         .from("jurnal")
         .select("nomor,tanggal,keterangan,jurnal_baris(kode,nama,debit,kredit)")
         .or(saring)
         .order("tanggal", { ascending: false })
         .range(dari, sampai)
-    )
-      .then((data) => { if (!batal) setDaftarBayar(susunPembayaran(data)); })
+    );
+    const potongan = piutang
+      ? Promise.resolve([] as MentahLunas[])
+      : semua<MentahLunas>((dari, sampai) =>
+        db()
+          .from("pelunasan_hutang")
+          .select("tanggal,jumlah,pembelian(nomor_po,supplier(nama))")
+          .ilike("catatan", "Potongan iPOS%")
+          .order("tanggal", { ascending: false })
+          .range(dari, sampai)
+      );
+    Promise.all([jurnal, potongan])
+      .then(([data, lunas]) => {
+        if (batal) return;
+        const gabung = [...susunPembayaran(data), ...barisPotonganIpos(lunas)];
+        gabung.sort((a, b) => b.tanggal.localeCompare(a.tanggal) || b.nomor.localeCompare(a.nomor));
+        setDaftarBayar(gabung);
+      })
       .catch((err: unknown) => { if (!batal) setError(err instanceof Error ? err.message : "Gagal memuat pembayaran"); })
       .finally(() => { if (!batal) setMemuatBayar(false); });
     return () => { batal = true; };
@@ -333,7 +368,7 @@ export default function Tagihan({ mode }: { mode: "piutang" | "hutang" }) {
                 {tampilanBayar.length} pembayaran · {formatRp(jumlahDaftar)}
               </p>
               <p className="mt-1 text-xs text-gray-500">
-                Pembayaran sejak 1 Januari 2026. Tahun sebelumnya sudah termasuk di saldo awal, jadi tidak ditampilkan satu per satu. Daftar ini tidak mengubah sisa nota.
+                Pembayaran sejak 1 Januari 2026. Tahun sebelumnya sudah termasuk di saldo awal, jadi tidak ditampilkan satu per satu. Nota lama yang di iPOS sudah lunas karena potongan ikut tampil di sini; potongan itu bukan uang keluar dari kas. Daftar ini tidak mengubah sisa nota.
               </p>
             </div>
             <div className="overflow-x-auto">
