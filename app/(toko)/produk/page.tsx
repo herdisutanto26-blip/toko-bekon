@@ -10,6 +10,8 @@ import type { Produk, ProdukKemasan, KategoriProduk, Satuan } from "@/lib/types"
 import { LencanaBarang, muatJejakBarang, tandaBarang, TombolSaringTanda, type JejakBarang, type SaringTanda } from "@/lib/tanda-barang";
 import ProdukModal from "./ProdukModal";
 
+type DaftarProduk = "aktif" | "nonaktif";
+
 type BarisProduk = Produk & { supplierNama: string };
 
 type BarisBeli = {
@@ -66,6 +68,7 @@ export default function ProdukPage() {
   const [produkList, setProdukList] = useState<BarisProduk[]>([]);
   const [jejak, setJejak] = useState<JejakBarang | null>(null);
   const [saring, setSaring] = useState<SaringTanda | null>(null);
+  const [daftar, setDaftar] = useState<DaftarProduk>("aktif");
   const [kategoriList, setKategoriList] = useState<KategoriProduk[]>([]);
   const [satuanList, setSatuanList] = useState<Satuan[]>([]);
   const [search, setSearch] = useState("");
@@ -162,10 +165,7 @@ export default function ProdukPage() {
     return () => mq.removeEventListener("change", sinkron);
   }, []);
 
-  const filtered = produkList.filter((p) => {
-    const tanda = tandaBarang(p, jejak);
-    if (saring === "stok0" && !tanda.referensi) return false;
-    if (saring === "stokAda" && !tanda.belumKeluar) return false;
+  const cocok = produkList.filter((p) => {
     const kata = search.toLowerCase();
     const matchSearch = p.nama.toLowerCase().includes(kata) ||
       (p.kode_sku ?? "").toLowerCase().includes(kata) ||
@@ -175,10 +175,22 @@ export default function ProdukPage() {
     const matchKategori = filterKategori ? p.kategori_id === filterKategori : true;
     return matchSearch && matchKategori;
   });
+  const jumlahAktif = cocok.filter((p) => p.aktif !== false).length;
+  const jumlahNonaktif = cocok.filter((p) => p.aktif === false).length;
+  const filtered = cocok.filter((p) => {
+    const dimatikan = p.aktif === false;
+    if (daftar === "aktif" ? dimatikan : !dimatikan) return false;
+    if (daftar !== "aktif" || !saring) return true;
+    const tanda = tandaBarang(p, jejak);
+    if (saring === "stok0" && !tanda.referensi) return false;
+    if (saring === "stokAda" && !tanda.belumKeluar) return false;
+    return true;
+  });
 
   const jumlahSaring = (() => {
     if (!saring || !jejak) return null;
     return produkList.filter((p) => {
+      if (p.aktif === false) return false;
       const tanda = tandaBarang(p, jejak);
       return saring === "stok0" ? tanda.referensi : tanda.belumKeluar;
     }).length;
@@ -419,8 +431,30 @@ export default function ProdukPage() {
           ))}
         </select>
       </div>
-      <TombolSaringTanda nilai={saring} onUbah={setSaring} jumlah={jumlahSaring} />
-      {saring && jejak == null && (
+      <div className="mb-4 flex gap-1 border-b border-gray-200">
+        <button
+          type="button"
+          onClick={() => { setDaftar("aktif"); setSaring(null); }}
+          className={`border-b-2 px-5 py-2.5 text-sm font-medium transition-colors ${
+            daftar === "aktif" ? "border-orange-500 text-orange-600" : "border-transparent text-gray-500 hover:text-gray-700"
+          }`}
+        >
+          Produk aktif · {jumlahAktif.toLocaleString("id-ID")}
+        </button>
+        <button
+          type="button"
+          onClick={() => { setDaftar("nonaktif"); setSaring(null); }}
+          className={`border-b-2 px-5 py-2.5 text-sm font-medium transition-colors ${
+            daftar === "nonaktif" ? "border-orange-500 text-orange-600" : "border-transparent text-gray-500 hover:text-gray-700"
+          }`}
+        >
+          Dinonaktifkan · {jumlahNonaktif.toLocaleString("id-ID")}
+        </button>
+      </div>
+      {daftar === "aktif" && (
+        <TombolSaringTanda nilai={saring} onUbah={setSaring} jumlah={jumlahSaring} />
+      )}
+      {daftar === "aktif" && saring && jejak == null && (
         <p className="mb-3 text-sm text-gray-500">Membaca riwayat transaksi semua bahan...</p>
       )}
       {bolehUbah && (
@@ -431,7 +465,9 @@ export default function ProdukPage() {
       {loading ? (
         <div className="rounded-xl border border-gray-200 bg-white p-8 text-center text-base font-medium text-gray-800">Memuat data...</div>
       ) : filtered.length === 0 ? (
-        <div className="rounded-xl border border-gray-200 bg-white p-8 text-center text-base font-medium text-gray-800">Tidak ada produk</div>
+        <div className="rounded-xl border border-gray-200 bg-white p-8 text-center text-base font-medium text-gray-800">
+          {daftar === "aktif" ? "Tidak ada produk aktif" : "Tidak ada produk yang dinonaktifkan"}
+        </div>
       ) : (
         <>
           <div className="space-y-3 md:hidden">
@@ -442,7 +478,7 @@ export default function ProdukPage() {
                 : (p.satuan as Satuan)?.nama ?? "-";
               const tanda = tandaBarang(p, jejak);
               return (
-                <article key={p.id} className={`rounded-xl border p-4 ${tanda.belumKeluar ? "border-red-200 bg-red-50" : tanda.referensi ? "border-amber-200 bg-amber-50" : "border-gray-200 bg-white"}`}>
+                <article key={p.id} className={`rounded-xl border p-4 ${tanda.belumKeluar ? "border-red-200 bg-red-50" : tanda.referensi ? "border-amber-200 bg-amber-50" : p.aktif === false ? "border-gray-300 bg-gray-50" : "border-gray-200 bg-white"}`}>
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <p className="text-base font-bold leading-snug text-gray-900">
@@ -452,6 +488,9 @@ export default function ProdukPage() {
                           belumKeluar={tanda.belumKeluar}
                           onSaring={(jenis) => setSaring((sekarang) => sekarang === jenis ? null : jenis)}
                         />
+                        {p.aktif === false && (
+                          <span className="ml-2 rounded bg-gray-200 px-1.5 py-0.5 text-[11px] font-bold text-gray-700">Nonaktif</span>
+                        )}
                       </p>
                       {(p.merek || p.spek) && (
                         <p className="mt-1 text-sm font-medium text-gray-800">{[p.merek, p.spek].filter(Boolean).join(" · ")}</p>
@@ -548,7 +587,7 @@ export default function ProdukPage() {
                   const kemasan = kemasanUrut(p);
                   const tanda = tandaBarang(p, jejak);
                   return (
-                    <tr key={p.id} className={tanda.belumKeluar ? "bg-red-50 hover:bg-red-100" : tanda.referensi ? "bg-amber-50 hover:bg-amber-100" : "hover:bg-gray-50"}>
+                    <tr key={p.id} className={tanda.belumKeluar ? "bg-red-50 hover:bg-red-100" : tanda.referensi ? "bg-amber-50 hover:bg-amber-100" : p.aktif === false ? "bg-gray-50 hover:bg-gray-100" : "hover:bg-gray-50"}>
                       <td className="px-4 py-3 font-mono text-sm font-medium text-gray-800">{p.kode_sku ?? "-"}</td>
                       <td className="px-4 py-3 font-semibold text-gray-900">
                         <span className="inline-flex flex-wrap items-center">
@@ -558,6 +597,9 @@ export default function ProdukPage() {
                           belumKeluar={tanda.belumKeluar}
                           onSaring={(jenis) => setSaring((sekarang) => sekarang === jenis ? null : jenis)}
                         />
+                          {p.aktif === false && (
+                            <span className="ml-2 rounded bg-gray-200 px-1.5 py-0.5 text-[11px] font-bold text-gray-700">Nonaktif</span>
+                          )}
                         </span>
                         {(p.merek || p.spek) && (
                           <p className="mt-0.5 text-xs font-medium text-gray-600">{[p.merek, p.spek].filter(Boolean).join(" · ")}</p>
@@ -667,7 +709,7 @@ export default function ProdukPage() {
           <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl">
             <h2 className="font-semibold text-gray-900">Nonaktifkan produk</h2>
             <p className="mt-2 text-sm text-gray-600">
-              {pinTarget.nama} akan hilang dari daftar, persediaan, dan pesanan baru. Nota yang sudah tercatat tetap ada.
+              {pinTarget.nama} pindah ke daftar Dinonaktifkan, dan hilang dari persediaan serta pesanan baru. Nota yang sudah tercatat tetap ada.
             </p>
             <p className="mt-3 text-xs text-gray-500">PIN hapus, bukan kata sandi masuk. Atur di Akses & Akun.</p>
             {pinError && <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{pinError}</p>}
