@@ -112,19 +112,23 @@ export default function MasterPage() {
   // ── SEED DATA AWAL ──
   async function seedData() {
     if (!bolehUbah) return;
-    if (!confirm("Isi data kategori & satuan standar? Data yang sudah ada tidak akan ditimpa.")) return;
+    if (!confirm("Isi data satuan standar? Kategori standar hanya ditambahkan jika daftar kategori masih kosong. Data yang sudah ada tidak ditimpa.")) return;
     setSeeding(true);
     const toko = supabase.schema("toko");
 
-    for (const k of KATEGORI_DEFAULT) {
-      await toko.from("kategori_produk").upsert({ nama: k.nama, keterangan: k.keterangan }, { onConflict: "nama", ignoreDuplicates: true });
+    const { count: jumlahKategori } = await toko.from("kategori_produk").select("id", { count: "exact", head: true });
+    const isiKategori = !jumlahKategori;
+    if (isiKategori) {
+      for (const k of KATEGORI_DEFAULT) {
+        await toko.from("kategori_produk").upsert({ nama: k.nama, keterangan: k.keterangan }, { onConflict: "nama", ignoreDuplicates: true });
+      }
     }
     for (const s of SATUAN_DEFAULT) {
       await toko.from("satuan").upsert({ nama: s }, { onConflict: "nama", ignoreDuplicates: true });
     }
 
     setSeeding(false);
-    flash("Data awal berhasil diisi!");
+    flash(isiKategori ? "Data awal berhasil diisi!" : "Satuan standar dicek. Kategori yang sudah ada tidak diubah.");
     fetchAll();
   }
 
