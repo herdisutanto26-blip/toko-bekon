@@ -5,6 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Merek } from "@/components/Merek";
 import { PengingatKeputusan } from "@/components/PengingatKeputusan";
+import { PengingatFotoRetur } from "@/components/PengingatFotoRetur";
 import { AuthProvider, adalahPeranUji, boleh, tujuanAwal, useAuth } from "@/lib/auth";
 import { labelPeran, menuToko } from "@/lib/menu";
 
@@ -149,6 +150,7 @@ function Shell({ children }: { children: React.ReactNode }) {
           </p>
         )}
         <PengingatKeputusan />
+        <PengingatFotoRetur />
         <main className="flex-1 overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))] md:p-6">{children}</main>
       </div>
     </div>

@@ -6,6 +6,7 @@ import { db, rpc, semua } from "@/lib/api";
 import { formatRp, labelProyek, sisaTagihan, todayIso } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
 import SaringTanggal from "@/components/SaringTanggal";
+import FotoRetur from "@/components/FotoRetur";
 
 type Baris = {
   id: string;
@@ -51,6 +52,9 @@ type Riwayat = {
   nota: string;
   pihak: string;
   asalId: string;
+  /** Retur penjualan atas nota Bekon (PO Bekon Pro): wajib foto barang. */
+  bekon: boolean;
+  jumlahFoto: number;
 };
 
 export default function ReturPanel({ mode }: { mode: "jual" | "beli" }) {
@@ -82,11 +86,12 @@ export default function ReturPanel({ mode }: { mode: "jual" | "beli" }) {
   const [sunting, setSunting] = useState(0);
   const [qtyAwal, setQtyAwal] = useState<Record<string, string> | null>(null);
   const [pihakRetur, setPihakRetur] = useState("");
+  const [returBekon, setReturBekon] = useState(false);
 
   function muatRiwayat() {
     const tabel = jual ? "retur_penjualan" : "retur_pembelian";
     const relasi = jual
-      ? "nomor_retur,tanggal,total,penjualan_id,penjualan(nomor_nota,pelanggan(nama))"
+      ? "nomor_retur,tanggal,total,penjualan_id,penjualan(nomor_nota,bekon_po_id,pelanggan(nama)),lampiran_retur_penjualan(id)"
       : "nomor_retur,tanggal,total,pembelian_id,pembelian(nomor_po,supplier(nama))";
     semua<Record<string, unknown>>((awal, akhir) => {
       let q = db().from(tabel).select(`id,${relasi}`).order("tanggal", { ascending: false }).order("id");
@@ -112,6 +117,8 @@ export default function ReturPanel({ mode }: { mode: "jual" | "beli" }) {
           nota: nomorNota ?? "-",
           pihak: pihak ?? "-",
           asalId: String((jual ? r.penjualan_id : r.pembelian_id) ?? ""),
+          bekon: jual && Boolean((asal as { bekon_po_id?: string | null } | null)?.bekon_po_id),
+          jumlahFoto: Array.isArray(r.lampiran_retur_penjualan) ? r.lampiran_retur_penjualan.length : 0,
         };
       })))
       .catch((err: Error) => setError(err.message));
@@ -355,6 +362,7 @@ export default function ReturPanel({ mode }: { mode: "jual" | "beli" }) {
     setTanggal(todayIso());
     setCatatan("");
     setReturId("");
+    setReturBekon(false);
     setNomorRetur("");
     setPihakRetur("");
     setCariPihak("");
@@ -412,6 +420,7 @@ export default function ReturPanel({ mode }: { mode: "jual" | "beli" }) {
     setTanggal(isi.tanggal);
     setCatatan(isi.catatan ?? "");
     setReturId(row.id);
+    setReturBekon(row.bekon);
     setNotaId(jual ? isi.penjualan_id ?? row.asalId : isi.pembelian_id ?? row.asalId);
     setTambah(true);
   }
@@ -576,6 +585,12 @@ export default function ReturPanel({ mode }: { mode: "jual" | "beli" }) {
                   </tbody>
                 </table>
               )}
+              {jual && returId && returBekon && (
+                <div className="mb-4 rounded-lg border border-red-200 bg-red-50/50 px-3 py-3">
+                  <p className="mb-2 text-sm font-medium text-gray-900">Foto barang retur (wajib)</p>
+                  <FotoRetur returId={returId} onBerubah={() => muatRiwayat()} />
+                </div>
+              )}
               <label className="mb-4 block text-sm text-gray-600">
                 Catatan
                 <input value={catatan} onChange={(e) => setCatatan(e.target.value)} className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2" />
@@ -632,7 +647,12 @@ export default function ReturPanel({ mode }: { mode: "jual" | "beli" }) {
             <tbody className="divide-y divide-gray-100">
               {riwayat.map((r) => (
                 <tr key={r.id} onClick={() => bukaUbah(r)} className="cursor-pointer hover:bg-gray-50">
-                  <td className="px-4 py-3 font-medium text-orange-700">{r.nomor}</td>
+                  <td className="px-4 py-3 font-medium text-orange-700">
+                    {r.nomor}
+                    {r.bekon && r.jumlahFoto === 0 && (
+                      <span className="ml-2 rounded bg-red-100 px-1.5 py-0.5 text-[11px] font-medium text-red-700">Belum ada foto</span>
+                    )}
+                  </td>
                   <td className="px-4 py-3">{r.tanggal}</td>
                   <td className="px-4 py-3">{r.nota}</td>
                   <td className="px-4 py-3">{r.pihak}</td>
