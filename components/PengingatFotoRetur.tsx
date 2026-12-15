@@ -73,7 +73,7 @@ export function PengingatFotoRetur() {
               <div>
                 <h2 className="text-lg font-semibold text-gray-900">Foto barang retur wajib</h2>
                 <p className="mt-1 text-sm text-gray-500">
-                  Retur ini dibuat otomatis dari Bekon Pro. Foto barang yang dikembalikan (1–3 foto). Pengingat ini muncul terus sampai fotonya dilampirkan.
+                  Retur barang pelanggan Bekon (otomatis dari Bekon Pro atau dicatat di toko). Foto barang yang dikembalikan (1–3 foto). Pengingat ini muncul terus sampai fotonya dilampirkan.
                 </p>
               </div>
               <button type="button" onClick={() => setBuka(false)} className="shrink-0 text-sm text-gray-500">Nanti</button>

@@ -27,6 +27,16 @@ function jenisPelanggan(nama: string): Pihak["jenis"] {
   return "";
 }
 
+/** Retur pelanggan Bekon (nama "Bekon …") yang dibuat sejak tanggal ini wajib foto, juga nota lama/manual. */
+const MULAI_FOTO_BEKON_LAMA = "2026-12-10";
+
+/** Wajib foto barang retur: nota dari PO Bekon Pro, atau pelanggan Bekon (retur sejak 10 Des 2026). */
+function wajibFotoRetur(bekonPoId: string | null | undefined, namaPelanggan: string | null | undefined, dibuat: string | null | undefined) {
+  if (bekonPoId) return true;
+  if (!/^bekon\b/i.test((namaPelanggan ?? "").trim())) return false;
+  return !dibuat || dibuat.slice(0, 10) >= MULAI_FOTO_BEKON_LAMA;
+}
+
 function asalNota(nomor: string, bekon: string | null) {
   if (bekon || /^(JL|KSR)-/i.test(nomor)) return "aplikasi" as const;
   return "lama" as const;
@@ -52,7 +62,7 @@ type Riwayat = {
   nota: string;
   pihak: string;
   asalId: string;
-  /** Retur penjualan atas nota Bekon (PO Bekon Pro): wajib foto barang. */
+  /** Retur penjualan atas nota Bekon (PO Bekon Pro / pelanggan Bekon): wajib foto barang. */
   bekon: boolean;
   jumlahFoto: number;
 };
@@ -91,7 +101,7 @@ export default function ReturPanel({ mode }: { mode: "jual" | "beli" }) {
   function muatRiwayat() {
     const tabel = jual ? "retur_penjualan" : "retur_pembelian";
     const relasi = jual
-      ? "nomor_retur,tanggal,total,penjualan_id,penjualan(nomor_nota,bekon_po_id,pelanggan(nama)),lampiran_retur_penjualan(id)"
+      ? "nomor_retur,tanggal,total,created_at,penjualan_id,penjualan(nomor_nota,bekon_po_id,pelanggan(nama)),lampiran_retur_penjualan(id)"
       : "nomor_retur,tanggal,total,pembelian_id,pembelian(nomor_po,supplier(nama))";
     semua<Record<string, unknown>>((awal, akhir) => {
       let q = db().from(tabel).select(`id,${relasi}`).order("tanggal", { ascending: false }).order("id");
@@ -117,7 +127,13 @@ export default function ReturPanel({ mode }: { mode: "jual" | "beli" }) {
           nota: nomorNota ?? "-",
           pihak: pihak ?? "-",
           asalId: String((jual ? r.penjualan_id : r.pembelian_id) ?? ""),
-          bekon: jual && Boolean((asal as { bekon_po_id?: string | null } | null)?.bekon_po_id),
+          bekon:
+            jual &&
+            wajibFotoRetur(
+              (asal as { bekon_po_id?: string | null } | null)?.bekon_po_id,
+              pihak,
+              r.created_at ? String(r.created_at) : null,
+            ),
           jumlahFoto: Array.isArray(r.lampiran_retur_penjualan) ? r.lampiran_retur_penjualan.length : 0,
         };
       })))
@@ -326,7 +342,7 @@ export default function ReturPanel({ mode }: { mode: "jual" | "beli" }) {
         });
         setInfo("Retur diperbarui. Stok dan sisa tagihan sudah disesuaikan.");
       } else {
-        await rpc(jual ? "simpan_retur_penjualan" : "simpan_retur_pembelian", {
+        const idBaru = await rpc(jual ? "simpan_retur_penjualan" : "simpan_retur_pembelian", {
           penjualan_id: jual ? notaId : undefined,
           pembelian_id: jual ? undefined : notaId,
           tanggal,
@@ -334,6 +350,25 @@ export default function ReturPanel({ mode }: { mode: "jual" | "beli" }) {
           dicatat_oleh: user?.nama ?? "",
           items,
         });
+        // Retur pelanggan Bekon wajib foto barang: jendela tetap terbuka di mode ubah
+        // supaya kasir langsung melampirkan fotonya.
+        if (jual && idBaru && pihakPilihan && pihakPilihan.jenis !== "") {
+          const { data: baru } = await db()
+            .from("retur_penjualan")
+            .select("nomor_retur")
+            .eq("id", idBaru)
+            .maybeSingle();
+          setNomorRetur(String((baru as { nomor_retur?: string } | null)?.nomor_retur ?? ""));
+          setPihakRetur(pihakPilihan.nama);
+          setQtyAwal(Object.fromEntries(items.map((it) => [it.penjualan_item_id, String(it.qty)])));
+          setReturBekon(true);
+          setReturId(String(idBaru));
+          setSunting((n) => n + 1);
+          setInfo("Retur tersimpan. Sekarang lampirkan foto barang retur (wajib, 1–3 foto).");
+          muatRiwayat();
+          window.dispatchEvent(new Event("toko-segarkan-foto-retur"));
+          return;
+        }
         setInfo("Retur tersimpan. Stok dan sisa tagihan sudah diperbarui.");
       }
       setNotaId("");
@@ -588,7 +623,13 @@ export default function ReturPanel({ mode }: { mode: "jual" | "beli" }) {
               {jual && returId && returBekon && (
                 <div className="mb-4 rounded-lg border border-red-200 bg-red-50/50 px-3 py-3">
                   <p className="mb-2 text-sm font-medium text-gray-900">Foto barang retur (wajib)</p>
-                  <FotoRetur returId={returId} onBerubah={() => muatRiwayat()} />
+                  <FotoRetur
+                    returId={returId}
+                    onBerubah={() => {
+                      muatRiwayat();
+                      window.dispatchEvent(new Event("toko-segarkan-foto-retur"));
+                    }}
+                  />
                 </div>
               )}
               <label className="mb-4 block text-sm text-gray-600">
