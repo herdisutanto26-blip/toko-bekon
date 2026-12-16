@@ -9,6 +9,7 @@ import SaringTanggal from "@/components/SaringTanggal";
 import { db, hashPin } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { formatRp, labelProyek, pesanError, sisaTagihan } from "@/lib/format";
+import { belumSampai, kelasSerah, labelSerah, type CaraSerah, type StatusSerah } from "@/lib/serah";
 import { supabase } from "@/lib/supabase";
 
 type Row = {
@@ -23,11 +24,21 @@ type Row = {
   kode_proyek: string | null;
   nama_proyek: string | null;
   nama_pemilik: string | null;
+  cara_serah?: CaraSerah;
+  status_serah?: StatusSerah;
   pelanggan: { nama: string } | null;
   retur_penjualan: { total: number }[];
 };
 
+type SaringanSerah = "semua" | "belum" | "diterima";
+type AksiSerah = "sudah" | "batal";
+
 const KOLOM = "id,nomor_nota,tanggal,jatuh_tempo,grand_total,dibayar,status_bayar,bekon_po_id,kode_proyek,nama_proyek,nama_pemilik,pelanggan(nama),retur_penjualan(total)";
+const KOLOM_SERAH = `${KOLOM},cara_serah,status_serah`;
+
+function kolomSerahBelumAda(pesan: string) {
+  return /cara_serah|status_serah|schema cache|PGRST204/i.test(pesan);
+}
 
 function teksAman(kata: string) {
   return kata.trim().toLowerCase().replace(/[%_,().*\\"]/g, " ").replace(/\s+/g, " ").trim();
@@ -39,14 +50,29 @@ const BUKU_JUAL: { id: Buku; label: string }[] = [
   { id: "bekon", label: "Bekon" },
 ];
 
-function dasarPenjualan(buku: Buku, dari: string, sampai: string) {
-  let q = db().from("penjualan").select(KOLOM);
+function dasarPenjualan(buku: Buku, dari: string, sampai: string, serah: SaringanSerah, denganSerah: boolean) {
+  let q = db().from("penjualan").select(denganSerah ? KOLOM_SERAH : KOLOM);
   if (buku === "bekon") q = q.not("bekon_po_id", "is", null);
   else if (buku === "kasir") q = q.is("bekon_po_id", null).or('nomor_nota.like."%/KSR/%",nomor_nota.like.KSR-%');
   else q = q.is("bekon_po_id", null).not("nomor_nota", "like", "%/KSR/%").not("nomor_nota", "like", "KSR-%");
+  if (denganSerah && serah === "belum") q = q.eq("status_serah", "belum");
+  else if (denganSerah && serah === "diterima") q = q.in("status_serah", ["diterima", "dikirim"]);
   if (dari) q = q.gte("tanggal", dari);
   if (sampai) q = q.lte("tanggal", sampai);
   return q.order("tanggal", { ascending: false }).order("id");
+}
+
+async function hitungBelum(buku: Buku) {
+  let q = db().from("penjualan").select("id", { count: "exact", head: true }).eq("status_serah", "belum");
+  if (buku === "bekon") q = q.not("bekon_po_id", "is", null);
+  else if (buku === "kasir") q = q.is("bekon_po_id", null).or('nomor_nota.like."%/KSR/%",nomor_nota.like.KSR-%');
+  else q = q.is("bekon_po_id", null).not("nomor_nota", "like", "%/KSR/%").not("nomor_nota", "like", "KSR-%");
+  const { count, error } = await q;
+  if (error) {
+    if (kolomSerahBelumAda(error.message)) return null;
+    throw new Error(pesanError(error.message));
+  }
+  return count ?? 0;
 }
 
 function returNota(row: Row) {
@@ -74,10 +100,11 @@ function teksPeriode(dari: string, sampai: string) {
   return "Nota terbaru yang sedang tampil";
 }
 
-function judulBerkas(buku: Buku, dari: string, sampai: string) {
+function judulBerkas(buku: Buku, dari: string, sampai: string, serah: SaringanSerah) {
   const bukuLabel = buku === "bekon" ? "Bekon" : buku === "kasir" ? "Kasir" : "Back Office";
+  const antrian = serah === "belum" ? " belum diambil-kirim" : serah === "diterima" ? " sudah" : "";
   const rentang = dari || sampai ? `${dari || "..."} sampai ${sampai || "..."}` : "terbaru";
-  return `Rekap Penjualan ${bukuLabel} ${rentang}`;
+  return `Rekap Penjualan ${bukuLabel}${antrian} ${rentang}`;
 }
 
 type GrupBekon = { kunci: string; judul: string; grup: Row[]; total: number; sisa: number };
@@ -113,13 +140,16 @@ function potong<T>(daftar: T[], ukuran: number) {
   return hasil;
 }
 
-async function ambilPenjualan(buku: Buku, kata: string, dari: string, sampai: string) {
+async function ambilPenjualan(buku: Buku, kata: string, dari: string, sampai: string, serah: SaringanSerah, denganSerah: boolean) {
   const cari = teksAman(kata);
-  const saring = Boolean(dari || sampai);
+  const saring = Boolean(dari || sampai || serah !== "semua");
   const batas = cari || saring ? 1200 : buku === "bekon" ? 200 : 40;
   if (!cari) {
-    const { data, error } = await dasarPenjualan(buku, dari, sampai).limit(batas);
-    if (error) throw new Error(pesanError(error.message));
+    const { data, error } = await dasarPenjualan(buku, dari, sampai, serah, denganSerah).limit(batas);
+    if (error) {
+      if (kolomSerahBelumAda(error.message)) throw new Error(error.message);
+      throw new Error(pesanError(error.message));
+    }
     const rows = (data ?? []) as unknown as Row[];
     return { rows, jumlah: rows.length };
   }
@@ -131,14 +161,17 @@ async function ambilPenjualan(buku: Buku, kata: string, dari: string, sampai: st
   const teks = ["nomor_nota", "kode_proyek", "nama_pemilik"].map((kolom) => `${kolom}.ilike.${pola}`);
   if ("umum".includes(cari)) teks.push("pelanggan_id.is.null");
   const permintaan = [
-    dasarPenjualan(buku, dari, sampai).or(teks.join(",")).limit(batas),
-    ...potong(ids, 80).map((bagian) => dasarPenjualan(buku, dari, sampai).in("pelanggan_id", bagian).limit(batas)),
+    dasarPenjualan(buku, dari, sampai, serah, denganSerah).or(teks.join(",")).limit(batas),
+    ...potong(ids, 80).map((bagian) => dasarPenjualan(buku, dari, sampai, serah, denganSerah).in("pelanggan_id", bagian).limit(batas)),
   ];
   const hasil = await Promise.all(permintaan);
   const gabung = new Map<string, Row>();
   let penuh = false;
   for (const bagian of hasil) {
-    if (bagian.error) throw new Error(pesanError(bagian.error.message));
+    if (bagian.error) {
+      if (kolomSerahBelumAda(bagian.error.message)) throw new Error(bagian.error.message);
+      throw new Error(pesanError(bagian.error.message));
+    }
     const daftar = (bagian.data ?? []) as unknown as Row[];
     if (daftar.length >= batas) penuh = true;
     for (const row of daftar) gabung.set(row.id, row);
@@ -171,19 +204,27 @@ export default function PenjualanPage() {
   const bolehBatal = user?.peran === "admin";
   const [dari, setDari] = useState("");
   const [sampai, setSampai] = useState("");
+  const [serah, setSerah] = useState<SaringanSerah>("semua");
+  const [siapSerah, setSiapSerah] = useState(true);
+  const [jumlahBelum, setJumlahBelum] = useState<number | null>(null);
+  const [serahId, setSerahId] = useState("");
+  const [otomatisBekon, setOtomatisBekon] = useState(true);
 
   function muat() {
     setSegar((n) => n + 1);
   }
 
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get("buku") === "bekon") setBuku("bekon");
+    const q = new URLSearchParams(window.location.search);
+    if (q.get("buku") === "bekon") setBuku("bekon");
+    const awal = q.get("serah");
+    if (awal === "belum" || awal === "diterima") setSerah(awal);
   }, []);
 
   useEffect(() => {
     const lama = document.title;
     const siapkan = () => {
-      document.title = judulBerkas(buku, dari, sampai);
+      document.title = judulBerkas(buku, dari, sampai, serah);
     };
     const pulih = () => {
       document.title = lama;
@@ -195,21 +236,50 @@ export default function PenjualanPage() {
       window.removeEventListener("afterprint", pulih);
       document.title = lama;
     };
-  }, [buku, dari, sampai]);
+  }, [buku, dari, sampai, serah]);
 
   useEffect(() => {
     let batal = false;
     const timer = setTimeout(() => {
       setMemuat(true);
-      ambilPenjualan(buku, cari, dari, sampai)
-        .then((hasil) => {
+      const muatDaftar = async () => {
+        if (buku === "bekon") {
+          const { error: errSinkron } = await supabase.rpc("sinkron_serah_toko_bekon");
+          if (!batal) {
+            const belumAda = Boolean(errSinkron && /sinkron_serah_toko_bekon|schema cache|PGRST202|Could not find the function/i.test(errSinkron.message));
+            setOtomatisBekon(!belumAda);
+          }
+        }
+        return ambilPenjualan(buku, cari, dari, sampai, serah, true);
+      };
+      muatDaftar()
+        .then(async (hasil) => {
+          if (batal) return;
+          const belum = await hitungBelum(buku).catch(() => null);
           if (batal) return;
           setRows(hasil.rows);
           setJumlah(hasil.jumlah);
+          setJumlahBelum(belum);
+          setSiapSerah(true);
           setError("");
         })
-        .catch((err: Error) => {
-          if (!batal) setError(err.message);
+        .catch(async (err: Error) => {
+          if (batal) return;
+          if (!kolomSerahBelumAda(err.message)) {
+            setError(err.message);
+            return;
+          }
+          try {
+            const hasil = await ambilPenjualan(buku, cari, dari, sampai, "semua", false);
+            if (batal) return;
+            setRows(hasil.rows);
+            setJumlah(hasil.jumlah);
+            setJumlahBelum(null);
+            setSiapSerah(false);
+            setError("");
+          } catch (ulang) {
+            if (!batal) setError(ulang instanceof Error ? ulang.message : err.message);
+          }
         })
         .finally(() => {
           if (!batal) setMemuat(false);
@@ -219,7 +289,7 @@ export default function PenjualanPage() {
       batal = true;
       clearTimeout(timer);
     };
-  }, [buku, cari, dari, sampai, segar]);
+  }, [buku, cari, dari, sampai, serah, segar]);
 
   function mintaPin(row: Row, mode: "batal" | "pesanan") {
     if (!bolehBatal || user?.latihan) return;
@@ -267,6 +337,26 @@ export default function PenjualanPage() {
     }
   }
 
+  async function tandaiSerah(id: string, aksi: AksiSerah) {
+    if (!user || user.latihan || serahId) return;
+    setSerahId(id);
+    setError("");
+    const sudah = aksi === "sudah";
+    try {
+      const { error: err } = await db().from("penjualan").update({
+        status_serah: sudah ? "diterima" : "belum",
+        serah_pada: sudah ? new Date().toISOString() : null,
+        serah_oleh: sudah ? (user.nama ?? null) : null,
+      }).eq("id", id);
+      if (err) throw new Error(err.message);
+      muat();
+    } catch (err) {
+      setError(pesanError(err instanceof Error ? err.message : "Gagal menandai penyerahan"));
+    } finally {
+      setSerahId("");
+    }
+  }
+
   const kata = cari.trim().toLowerCase();
   const daftar = rows.map((r) => ({
           id: r.id,
@@ -277,6 +367,8 @@ export default function PenjualanPage() {
           total: r.grand_total,
           sisa: sisaTagihan(r.grand_total, r.dibayar, (r.retur_penjualan ?? []).reduce((s, x) => s + Number(x.total), 0)),
           status: r.status_bayar,
+          cara: r.cara_serah ?? null,
+          statusSerah: r.status_serah ?? null,
         }));
 
   return (
@@ -303,6 +395,17 @@ export default function PenjualanPage() {
       {buku === "bekon" && (
         <p className="mb-4 text-sm text-gray-500">
           Mundur ke pesanan bila Bekon Pro masih merevisi jumlah atau tambahan. Batalkan bila pesanan di Bekon Pro sudah dihapus atau tidak jadi. Keduanya mengembalikan stok dan menghapus piutang nota, dan wajib PIN hapus.
+          Belum diambil/kirim berarti gudang Bekon Pro belum menekan konfirmasi terima barang. Sudah berarti konfirmasi itu sudah ada. Tanda ini mengikuti Bekon Pro, tidak diisi dari sini. Nota kasir dan back office tetap ditandai manual.
+        </p>
+      )}
+      {!otomatisBekon && buku === "bekon" && (
+        <p className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+          Status Bekon belum mengikuti Bekon Pro. Jalankan berkas supabase/serah-bekon-otomatis.sql di SQL Editor, lalu muat ulang halaman ini.
+        </p>
+      )}
+      {!siapSerah && (
+        <p className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+          Status penyerahan belum aktif. Jalankan berkas supabase/serah-barang.sql di SQL Editor Supabase proyek Bekon Pro, lalu muat ulang halaman ini.
         </p>
       )}
       {pesan && <p className="mb-3 rounded-lg bg-green-50 px-3 py-2 text-sm text-green-700">Tersimpan: {pesan}</p>}
@@ -316,6 +419,24 @@ export default function PenjualanPage() {
           className="w-72 rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400"
         />
         <SaringTanggal dari={dari} sampai={sampai} onDari={setDari} onSampai={setSampai} />
+        {siapSerah && (
+          <div className="flex flex-wrap gap-2">
+            {([
+              ["semua", "Semua"],
+              ["belum", `Belum diambil/kirim${jumlahBelum != null ? ` (${jumlahBelum})` : ""}`],
+              ["diterima", "Sudah"],
+            ] as const).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setSerah(id)}
+                className={`rounded-lg px-3 py-2 text-sm font-medium ${serah === id ? "bg-orange-600 text-white" : "border border-gray-300 bg-white text-gray-800 hover:bg-gray-50"}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
         <button
           type="button"
           onClick={() => window.print()}
@@ -335,18 +456,22 @@ export default function PenjualanPage() {
           {buku === "bekon" ? (
             <DaftarBekon
               rows={rows}
-              kosong={kata || dari || sampai ? "Tidak ada nota pada saringan ini" : undefined}
+              kosong={serah === "belum" ? "Tidak ada nota yang belum dikonfirmasi terima di Bekon Pro" : kata || dari || sampai ? "Tidak ada nota pada saringan ini" : undefined}
               onPilih={(id) => { setPesan(""); setInfo(""); setTambah(false); setUbahId(id); }}
               onMundur={bolehBatal ? (row) => mintaPin(row, "pesanan") : undefined}
               onBatal={bolehBatal ? (row) => mintaPin(row, "batal") : undefined}
               batalId={batalId}
               batalNonaktif={Boolean(user?.latihan)}
+              tampilSerah={siapSerah}
             />
           ) : (
             <Daftar
-              kosong={kata || dari || sampai ? "Tidak ada nota pada saringan ini" : buku === "kasir" ? "Belum ada nota kasir" : "Belum ada nota back office"}
+              kosong={serah === "belum" ? "Tidak ada nota yang barangnya masih di toko" : kata || dari || sampai ? "Tidak ada nota pada saringan ini" : buku === "kasir" ? "Belum ada nota kasir" : "Belum ada nota back office"}
               rows={daftar}
               onPilih={(id) => { setPesan(""); setTambah(false); setUbahId(id); }}
+              tampilSerah={siapSerah}
+              onSerah={siapSerah ? (id, aksi) => { void tandaiSerah(id, aksi); } : undefined}
+              serahId={serahId}
             />
           )}
         </>
@@ -456,6 +581,8 @@ export default function PenjualanPage() {
           sampai={sampai}
           cari={kata}
           terpotong={jumlah >= 1200}
+          serah={serah}
+          tampilSerah={siapSerah}
         />
       )}
     </div>
@@ -466,10 +593,16 @@ export function Daftar({
   rows,
   kosong,
   onPilih,
+  tampilSerah,
+  onSerah,
+  serahId,
 }: {
   kosong: string;
-  rows: { id: string; href: string; nomor: string; tanggal: string; pihak: string; total: number; sisa: number; status: string }[];
+  rows: { id: string; href: string; nomor: string; tanggal: string; pihak: string; total: number; sisa: number; status: string; cara?: CaraSerah; statusSerah?: StatusSerah }[];
   onPilih?: (id: string) => void;
+  tampilSerah?: boolean;
+  onSerah?: (id: string, aksi: AksiSerah) => void;
+  serahId?: string;
 }) {
   if (rows.length === 0) {
     return <div className="bg-white rounded-xl border border-gray-200 p-8 text-center text-gray-400">{kosong}</div>;
@@ -479,7 +612,7 @@ export function Daftar({
       <table className="w-full text-sm">
         <thead className="bg-gray-50 border-b border-gray-200">
           <tr>
-            {["Nomor", "Tanggal", "Pihak", "Total", "Sisa", "Status"].map((h) => (
+            {["Nomor", "Tanggal", "Pihak", "Total", "Sisa", "Status", ...(tampilSerah ? ["Serah"] : [])].map((h) => (
               <th key={h} className="text-left px-4 py-3 font-medium text-gray-600">{h}</th>
             ))}
           </tr>
@@ -499,6 +632,20 @@ export function Daftar({
               <td className="px-4 py-3">{formatRp(r.total)}</td>
               <td className="px-4 py-3">{formatRp(r.sisa)}</td>
               <td className="px-4 py-3 capitalize">{r.status.replace("_", " ")}</td>
+              {tampilSerah && (
+                <td className="px-4 py-3" onClick={(e) => e.stopPropagation()}>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <LencanaSerah status={r.statusSerah ?? null} />
+                    {onSerah && (
+                      <TombolSerah
+                        status={r.statusSerah ?? null}
+                        sibuk={serahId === r.id}
+                        onAksi={(aksi) => onSerah(r.id, aksi)}
+                      />
+                    )}
+                  </div>
+                </td>
+              )}
             </tr>
           ))}
         </tbody>
@@ -515,6 +662,9 @@ function DaftarBekon({
   batalId,
   batalNonaktif,
   kosong,
+  tampilSerah,
+  onSerah,
+  serahId,
 }: {
   rows: Row[];
   onPilih: (id: string) => void;
@@ -523,21 +673,26 @@ function DaftarBekon({
   batalId?: string;
   batalNonaktif?: boolean;
   kosong?: string;
+  tampilSerah?: boolean;
+  onSerah?: (id: string, aksi: AksiSerah) => void;
+  serahId?: string;
 }) {
   if (rows.length === 0) {
     return <div className="bg-white rounded-xl border border-gray-200 p-8 text-center text-gray-400">{kosong ?? "Belum ada nota penjualan Bekon"}</div>;
   }
   return (
     <div className="space-y-6">
-      {kelompokBekon(rows).map(({ kunci, judul, grup, total, sisa }) => (
+      {kelompokBekon(rows).map(({ kunci, judul, grup, total, sisa }) => {
+        const antrian = grup.filter((row) => belumSampai(row.status_serah ?? null)).length;
+        return (
         <section key={kunci}>
           <div className="mb-2 flex items-baseline justify-between gap-3">
             <h2 className="font-semibold text-gray-900">{judul}</h2>
-            <p className="text-sm text-gray-500">{grup.length} nota · {formatRp(total)} · sisa {formatRp(sisa)}</p>
+            <p className="text-sm text-gray-500">{grup.length} nota{antrian > 0 ? ` · ${antrian} masih di toko` : ""} · {formatRp(total)} · sisa {formatRp(sisa)}</p>
           </div>
           <div className="overflow-hidden rounded-lg border border-gray-200 bg-white">
             {grup.map((row) => (
-              <div key={row.id} className="flex items-center gap-2 border-t border-gray-100 px-4 py-3 first:border-t-0 hover:bg-gray-50">
+              <div key={row.id} className="flex flex-wrap items-center gap-2 border-t border-gray-100 px-4 py-3 first:border-t-0 hover:bg-gray-50">
                 <button type="button" onClick={() => onPilih(row.id)} className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left text-sm">
                   <span>
                     <span className="font-medium text-merek-biru-tua">{row.nomor_nota}</span>
@@ -545,6 +700,18 @@ function DaftarBekon({
                   </span>
                   <span className="text-gray-800">{formatRp(row.grand_total)} · sisa {formatRp(sisaNota(row))}</span>
                 </button>
+                {tampilSerah && (
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    <LencanaSerah status={row.status_serah ?? null} />
+                    {onSerah && (
+                      <TombolSerah
+                        status={row.status_serah ?? null}
+                        sibuk={serahId === row.id}
+                        onAksi={(aksi) => onSerah(row.id, aksi)}
+                      />
+                    )}
+                  </span>
+                )}
                 {(onMundur || onBatal) && (
                   <span className="flex shrink-0 gap-1.5">
                     {onMundur && (
@@ -573,7 +740,8 @@ function DaftarBekon({
             ))}
           </div>
         </section>
-      ))}
+        );
+      })}
     </div>
   );
 }
@@ -586,16 +754,21 @@ function RekapCetak({
   sampai,
   cari,
   terpotong,
+  serah,
+  tampilSerah,
 }: {
   buku: Buku;
   rows: Row[];
-  daftar: { id: string; nomor: string; tanggal: string; pihak: string; total: number; sisa: number; status: string }[];
+  daftar: { id: string; nomor: string; tanggal: string; pihak: string; total: number; sisa: number; status: string; cara?: CaraSerah; statusSerah?: StatusSerah }[];
   dari: string;
   sampai: string;
   cari: string;
   terpotong: boolean;
+  serah: SaringanSerah;
+  tampilSerah: boolean;
 }) {
-  const judul = buku === "bekon" ? "Rekap Penjualan Bekon" : buku === "kasir" ? "Rekap Penjualan Kasir" : "Rekap Penjualan Back Office";
+  const judulDasar = buku === "bekon" ? "Rekap Penjualan Bekon" : buku === "kasir" ? "Rekap Penjualan Kasir" : "Rekap Penjualan Back Office";
+  const judul = serah === "belum" ? `${judulDasar} — belum diambil/kirim` : serah === "diterima" ? `${judulDasar} — sudah` : judulDasar;
   const total = buku === "bekon"
     ? rows.reduce((s, row) => s + Number(row.grand_total), 0)
     : daftar.reduce((s, row) => s + row.total, 0);
@@ -628,7 +801,8 @@ function RekapCetak({
                     <th className="py-1 pr-3 font-medium">Tanggal</th>
                     <th className="py-1 pr-3 font-medium">Jatuh tempo</th>
                     <th className="py-1 pr-3 text-right font-medium">Total</th>
-                    <th className="py-1 text-right font-medium">Sisa</th>
+                    <th className="py-1 pr-3 text-right font-medium">Sisa</th>
+                    {tampilSerah && <th className="py-1 font-medium">Serah</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -638,7 +812,8 @@ function RekapCetak({
                       <td className="py-1 pr-3">{row.tanggal}</td>
                       <td className="py-1 pr-3">{row.jatuh_tempo ?? "-"}</td>
                       <td className="py-1 pr-3 text-right">{formatRp(row.grand_total)}</td>
-                      <td className="py-1 text-right">{formatRp(sisaNota(row))}</td>
+                      <td className="py-1 pr-3 text-right">{formatRp(sisaNota(row))}</td>
+                      {tampilSerah && <td className="py-1">{labelSerah(row.cara_serah ?? null, row.status_serah ?? null)}</td>}
                     </tr>
                   ))}
                 </tbody>
@@ -655,7 +830,8 @@ function RekapCetak({
               <th className="py-1 pr-3 font-medium">Pihak</th>
               <th className="py-1 pr-3 text-right font-medium">Total</th>
               <th className="py-1 pr-3 text-right font-medium">Sisa</th>
-              <th className="py-1 font-medium">Status</th>
+              <th className="py-1 pr-3 font-medium">Status</th>
+              {tampilSerah && <th className="py-1 font-medium">Serah</th>}
             </tr>
           </thead>
           <tbody>
@@ -666,12 +842,41 @@ function RekapCetak({
                 <td className="py-1 pr-3">{row.pihak}</td>
                 <td className="py-1 pr-3 text-right">{formatRp(row.total)}</td>
                 <td className="py-1 pr-3 text-right">{formatRp(row.sisa)}</td>
-                <td className="py-1 capitalize">{row.status.replace("_", " ")}</td>
+                <td className="py-1 pr-3 capitalize">{row.status.replace("_", " ")}</td>
+                {tampilSerah && <td className="py-1">{labelSerah(row.cara ?? null, row.statusSerah ?? null)}</td>}
               </tr>
             ))}
           </tbody>
         </table>
       )}
     </article>
+  );
+}
+
+function LencanaSerah({ status }: { status: StatusSerah }) {
+  return (
+    <span className={`shrink-0 rounded-full border px-2 py-0.5 text-xs font-medium ${kelasSerah(status)}`}>
+      {labelSerah(null, status)}
+    </span>
+  );
+}
+
+function TombolSerah({
+  status,
+  sibuk,
+  onAksi,
+}: {
+  status: StatusSerah;
+  sibuk: boolean;
+  onAksi: (aksi: AksiSerah) => void;
+}) {
+  const sudah = status === "diterima" || status === "dikirim";
+  const kelas = sudah
+    ? "rounded-lg border border-gray-300 px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:bg-white disabled:opacity-50"
+    : "rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-1.5 text-xs font-medium text-sky-950 hover:bg-sky-100 disabled:opacity-50";
+  return (
+    <button type="button" disabled={sibuk} onClick={() => onAksi(sudah ? "batal" : "sudah")} className={kelas}>
+      {sudah ? "Batalkan" : "Sudah"}
+    </button>
   );
 }

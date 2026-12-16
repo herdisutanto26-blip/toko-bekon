@@ -63,6 +63,8 @@ export type IsiNotaEscpos = {
   proyek?: string | null;
   kirimLabel?: string | null;
   kirimNilai?: string | null;
+  /** Tampil bila barang belum sampai ke pelanggan. */
+  serah?: string | null;
   item: { nama: string; qty: string; harga: string; jumlah: string }[];
   brg: string;
   qty: string;
@@ -101,6 +103,7 @@ export function bangunBarisNota(isi: IsiNotaEscpos): BarisNota[] {
     potong(`Proyek: ${isi.proyek}`).forEach((l, i) => add(i === 0 ? l : `  ${l}`));
   }
   if (isi.kirimLabel && isi.kirimNilai) add(kiriKanan(isi.kirimLabel, isi.kirimNilai));
+  if (isi.serah?.trim()) potong(isi.serah.trim()).forEach((l) => add(l));
   add(garis("-"));
 
   for (const it of isi.item) {

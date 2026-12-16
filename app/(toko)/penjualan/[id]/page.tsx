@@ -8,6 +8,7 @@ import { useSetelanPos } from "@/components/SetelanPos";
 import { db } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { labelProyek, sisaTagihan } from "@/lib/format";
+import { belumSampai, labelSerah, type CaraSerah, type StatusSerah } from "@/lib/serah";
 import { FORM_KASIR, cetakGambarNota, escposKeBase64, type IsiNotaEscpos } from "@/lib/escpos-nota";
 import { escposStrukGambar } from "@/lib/struk-gambar";
 
@@ -32,6 +33,8 @@ type Nota = {
   kode_proyek: string | null;
   nama_proyek: string | null;
   nama_pemilik: string | null;
+  cara_serah?: CaraSerah;
+  status_serah?: StatusSerah;
   pelanggan: { nama: string; telepon: string | null } | null;
   penjualan_item: { qty: number; satuan: string | null; harga_satuan: number; subtotal: number; produk: { nama: string } | null }[];
   retur_penjualan: { total: number }[];
@@ -213,6 +216,7 @@ function bangunIsiEscpos(
     proyek: nota.bekon_po_id && proyek ? proyek : null,
     kirimLabel: kirim?.cara || kirim?.tanggal ? (kirim.cara === "diambil" ? "Diambil" : "Dikirim") : null,
     kirimNilai: kirim?.cara || kirim?.tanggal ? (kirim.tanggal ? tanggalPanjang(kirim.tanggal) : "-") : null,
+    serah: belumSampai(nota.status_serah ?? null) ? `Status: ${labelSerah(nota.cara_serah ?? null, nota.status_serah ?? null)}` : null,
     item: nota.penjualan_item.map((item) => ({
       nama: item.produk?.nama ?? "-",
       qty: `${jumlah(item.qty)}${item.satuan ? ` ${item.satuan}` : ""}`,
@@ -255,13 +259,19 @@ export default function NotaJualPage() {
     const q = new URLSearchParams(window.location.search);
     const nilai = q.get("uang");
     if (nilai != null && nilai !== "" && Number.isFinite(Number(nilai))) setUang(Number(nilai));
+    const kolomNota = "nomor_nota,tanggal,total,grand_total,diskon,dibayar,status_bayar,jatuh_tempo,catatan,dicatat_oleh,created_at,bekon_po_id,kode_proyek,nama_proyek,nama_pemilik,pelanggan(nama,telepon),penjualan_item(qty,satuan,harga_satuan,subtotal,produk(nama)),retur_penjualan(total)";
     db()
       .from("penjualan")
-      .select("nomor_nota,tanggal,total,grand_total,diskon,dibayar,status_bayar,jatuh_tempo,catatan,dicatat_oleh,created_at,bekon_po_id,kode_proyek,nama_proyek,nama_pemilik,pelanggan(nama,telepon),penjualan_item(qty,satuan,harga_satuan,subtotal,produk(nama)),retur_penjualan(total)")
+      .select(`${kolomNota},cara_serah,status_serah`)
       .eq("id", id)
       .maybeSingle()
-      .then(async ({ data }) => {
-        const row = data as unknown as Nota | null;
+      .then(async ({ data, error }) => {
+        let dataNota: unknown = data;
+        if (error && /cara_serah|status_serah|schema cache|PGRST204/i.test(error.message)) {
+          const ulang = await db().from("penjualan").select(kolomNota).eq("id", id).maybeSingle();
+          dataNota = ulang.data;
+        }
+        const row = dataNota as Nota | null;
         setNota(row);
         try {
           const tugas: PromiseLike<void>[] = [];
@@ -422,6 +432,7 @@ export default function NotaJualPage() {
             v={kirim.tanggal ? tanggalPanjang(kirim.tanggal) : "-"}
           />
         )}
+        {nota.status_serah && <Meta k="Serah" v={labelSerah(nota.cara_serah ?? null, nota.status_serah)} />}
         <Garis />
         {nota.penjualan_item.map((item, i) => (
           <div key={i} className="mb-1">

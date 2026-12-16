@@ -165,6 +165,9 @@ export function pesanError(message: string) {
   if (/batal_nota_bekon/i.test(message) && /does not exist|schema cache|42883|PGRST202/i.test(message)) {
     return "Pembatalan nota Bekon belum dipasang. Jalankan file supabase/batal-nota-bekon.sql di SQL Editor proyek bekon-pro.";
   }
+  if (/tandai_serah_barang|cara_serah|status_serah/i.test(message) && /does not exist|schema cache|42703|42883|42P01|PGRST202|PGRST204|PGRST205/i.test(message)) {
+    return "Status penyerahan barang belum dipasang. Jalankan file supabase/serah-barang.sql di SQL Editor proyek bekon-pro.";
+  }
   if (/daftar_pesanan_toko_bekon|sahkan_pesanan_toko_bekon|kembalikan_pesanan_toko_bekon|daftar_katalog_toko_bekon|rincian_po_toko_bekon/i.test(message)) {
     return "Fungsi pesanan Bekon belum dipasang. Jalankan file supabase/pesanan-bekon.sql di SQL Editor proyek bekon-pro.";
   }

@@ -1,9 +1,11 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { db, semua } from "@/lib/api";
 import { hutangRinci, muatSusulanBuku, piutangBuku, sisaPiutangAwal } from "@/lib/akuntansi";
 import { formatRp, sisaTagihan, todayIso } from "@/lib/format";
+import { supabase } from "@/lib/supabase";
 
 export default function DashboardPage() {
   const [jualHari, setJualHari] = useState(0);
@@ -13,6 +15,7 @@ export default function DashboardPage() {
   const [piutangBekon, setPiutangBekon] = useState(0);
   const [hutang, setHutang] = useState(0);
   const [terakhir, setTerakhir] = useState<{ nomor_nota: string; grand_total: number }[]>([]);
+  const [belumSerah, setBelumSerah] = useState<number | null>(null);
 
   useEffect(() => {
     const hari = todayIso();
@@ -21,6 +24,16 @@ export default function DashboardPage() {
     });
     db().from("penjualan").select("nomor_nota,grand_total").order("tanggal", { ascending: false }).order("nomor_nota", { ascending: false }).limit(5).then(({ data }) => {
       setTerakhir((data ?? []) as { nomor_nota: string; grand_total: number }[]);
+    });
+    void supabase.rpc("sinkron_serah_toko_bekon").then(() => {
+      db()
+        .from("penjualan")
+        .select("id", { count: "exact", head: true })
+        .not("bekon_po_id", "is", null)
+        .eq("status_serah", "belum")
+        .then(({ count, error }) => {
+          if (!error) setBelumSerah(count ?? 0);
+        });
     });
     semua<{ nama: string; stok: number; stok_minimum: number }>((dari, sampai) =>
       db().from("produk").select("nama,stok,stok_minimum").eq("aktif", true).order("nama").range(dari, sampai)
@@ -68,6 +81,12 @@ export default function DashboardPage() {
             <p className={`text-xl font-bold ${color}`}>{value}</p>
           </div>
         ))}
+        {belumSerah != null && (
+          <Link href="/penjualan?buku=bekon&serah=belum" className="bg-white rounded-xl border border-amber-200 p-5 hover:bg-amber-50">
+            <p className="text-sm text-gray-500 mb-1">Bekon masih di toko</p>
+            <p className="text-xl font-bold text-amber-800">{belumSerah} nota</p>
+          </Link>
+        )}
       </div>
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <div className="bg-white rounded-xl border border-gray-200 p-5">

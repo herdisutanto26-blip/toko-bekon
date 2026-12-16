@@ -483,6 +483,19 @@ export default function BarangForm({
         }
         hasil = nomorKasir;
       }
+      if (!notaId && jual) {
+        try {
+          await rpc("tandai_serah_barang", {
+            penjualan_id: id,
+            aksi: saluran === "kasir" ? "diambil" : "masih",
+            cara: saluran === "kasir" ? "diambil" : caraKirim,
+            dicatat_oleh: user?.nama ?? "",
+          });
+        } catch (errSerah) {
+          const pesan = errSerah instanceof Error ? errSerah.message : "";
+          if (!/tandai_serah_barang|schema cache|PGRST202|Could not find the function/i.test(pesan)) throw errSerah;
+        }
+      }
       setNomor(hasil);
       setBaris([{ key: String(Date.now()), produk_id: "", satuan: "", konversi: "1", qty: "1", harga: "" }]);
       setCatatan("");
