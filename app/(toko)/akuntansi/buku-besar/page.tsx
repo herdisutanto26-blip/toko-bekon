@@ -6,7 +6,7 @@ import { muatBukuLengkap, namaAkun, type BarisBuku } from "@/lib/akuntansi";
 import { formatRp, monthStartIso, todayIso } from "@/lib/format";
 import { langkahSaldo, saldoAwalIpos } from "@/lib/saldo-awal-ipos";
 import { bandingKode, type AkunPerkiraan } from "@/lib/perkiraan";
-import { Catatan, Rentang, Status, Uang } from "../ui";
+import { Catatan, KepalaLaporan, Rentang, Status, Uang } from "../ui";
 
 type Bagian = {
   kode: string;
@@ -81,12 +81,24 @@ export default function BukuBesarPage() {
     return [...kodeAkun].sort(bandingKode);
   }, [buku]);
 
+  const akunTerpilih = kode ? `${kode} ${nama.get(kode) || namaAkun(kode)}` : "Semua akun";
+
   return (
-    <div>
-      <h1 className="mb-2 text-2xl font-bold text-gray-800">Buku Besar</h1>
-      <p className="mb-6 max-w-3xl text-sm text-gray-500">
-        Semua akun pada periode yang dipilih. Jurnal iPOS terakhir 16 November 2026. Akun yang tidak bergerak lagi tetap menampilkan saldonya.
-      </p>
+    <div className="laporan-cetak">
+      <KepalaLaporan
+        judul="Buku Besar"
+        berkas={`Buku Besar ${akunTerpilih} ${dari} sd ${sampai}`}
+        dari={dari}
+        sampai={sampai}
+        keterangan={`Akun: ${akunTerpilih}`}
+        orientasi="landscape"
+        nonaktif={memuat || Boolean(error) || bagian.length === 0}
+      >
+        <p className="max-w-3xl text-sm text-gray-500">
+          Semua akun pada periode yang dipilih. Jurnal iPOS terakhir 16 November 2026. Akun yang tidak bergerak lagi tetap menampilkan saldonya.
+        </p>
+      </KepalaLaporan>
+      <div className="no-print">
       <div className="mb-4">
         <label className="text-sm text-gray-600">
           Akun
@@ -104,6 +116,7 @@ export default function BukuBesarPage() {
       </div>
       <Rentang dari={dari} sampai={sampai} onDari={setDari} onSampai={setSampai} />
       <Status memuat={memuat} error={error} />
+      </div>
       {!memuat && !error && bagian.length === 0 && (
         <p className="text-sm text-gray-500">Tidak ada mutasi pada rentang ini.</p>
       )}
@@ -148,7 +161,7 @@ export default function BukuBesarPage() {
                   <td className="px-4 py-3" colSpan={3}>Mutasi {dari} s/d {sampai}</td>
                   <td className="px-4 py-3 text-right">{formatRp(akun.debit)}</td>
                   <td className="px-4 py-3 text-right">{formatRp(akun.kredit)}</td>
-                  <td className="px-4 py-3 text-right">{formatRp(akun.saldoAkhir)}</td>
+                  <td className="px-4 py-3 text-right"><Uang nilai={akun.saldoAkhir} /></td>
                 </tr>
               </tfoot>
             </table>
@@ -158,9 +171,11 @@ export default function BukuBesarPage() {
           )}
         </section>
       ))}
+      <div className="no-print">
       <Catatan>
         Saldo awal adalah posisi sehari sebelum tanggal Dari. Buku iPOS berakhir 16 November 2026, jadi sesudah tanggal itu hanya jurnal baru yang ditambahkan di aplikasi.
       </Catatan>
+      </div>
     </div>
   );
 }

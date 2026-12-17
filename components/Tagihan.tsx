@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { TombolCetak } from "@/components/Cetak";
 import { PilihBuku, type Buku } from "@/components/PilihBuku";
 import { db, rpc, semua } from "@/lib/api";
 import { hutangRinci, muatSusulanBuku, piutangBuku, rinciMutasiIpos, sisaPiutangAwal } from "@/lib/akuntansi";
@@ -123,6 +124,30 @@ export default function Tagihan({ mode }: { mode: "piutang" | "hutang" }) {
   const [daftarBayar, setDaftarBayar] = useState<Bayar[] | null>(null);
   const [memuatBayar, setMemuatBayar] = useState(false);
   const bolehBayar = user?.peran === "admin" || user?.peran === "akunting";
+  const judulHalaman = piutang ? "Piutang" : "Hutang";
+  const judulDaftar = halaman === "bayar"
+    ? "Daftar pembayaran"
+    : piutang
+      ? (buku === "bekon" ? "Sisa piutang Bekon" : "Sisa piutang umum")
+      : "Sisa hutang";
+
+  useEffect(() => {
+    const berkas = `${judulHalaman} ${judulDaftar}`;
+    const lama = document.title;
+    const siapkan = () => {
+      document.title = berkas;
+    };
+    const pulih = () => {
+      document.title = lama;
+    };
+    window.addEventListener("beforeprint", siapkan);
+    window.addEventListener("afterprint", pulih);
+    return () => {
+      window.removeEventListener("beforeprint", siapkan);
+      window.removeEventListener("afterprint", pulih);
+      document.title = lama;
+    };
+  }, [judulHalaman, judulDaftar]);
 
   function muat() {
     const table = piutang ? "penjualan" : "pembelian";
@@ -318,10 +343,23 @@ export default function Tagihan({ mode }: { mode: "piutang" | "hutang" }) {
   );
   const jumlahDaftar = tampilanBayar.reduce((total, r) => total + r.jumlah, 0);
 
+  const adaCetak = halaman === "bayar"
+    ? !memuatBayar && daftarBayar !== null && tampilanBayar.length > 0
+    : !memuat && tampilan.length > 0;
+
   return (
-    <div>
-      <h1 className="text-2xl font-bold text-gray-800 mb-4">{piutang ? "Piutang" : "Hutang"}</h1>
-      <div className="mb-4 flex gap-2">
+    <div className="laporan-cetak">
+      <style>{`@media print { @page { size: A4 landscape; margin: 12mm; } .flex.h-dvh { display: block !important; } .laporan-cetak .overflow-x-auto { overflow: visible !important; } .laporan-cetak thead { display: table-header-group; } .laporan-cetak tr { break-inside: avoid; page-break-inside: avoid; } .laporan-cetak th, .laporan-cetak td { border-bottom: 1px solid #e5e7eb; } .laporan-cetak thead th { border-bottom: 1px solid #111; color: #111; } }`}</style>
+      <header className="rekap-cetak mb-4 border-b border-gray-800 pb-3">
+        <p className="text-sm font-semibold">Toko Bekon</p>
+        <h1 className="text-xl font-bold">{judulHalaman}</h1>
+        <p className="mt-1 text-sm">{judulDaftar}</p>
+      </header>
+      <div className="no-print mb-4 flex flex-wrap items-start justify-between gap-3">
+        <h1 className="text-2xl font-bold text-gray-800">{judulHalaman}</h1>
+        <TombolCetak disabled={!adaCetak} className="shrink-0 rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-semibold text-gray-800 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40" />
+      </div>
+      <div className="no-print mb-4 flex gap-2">
         {([
           ["sisa", piutang ? "Sisa piutang" : "Sisa hutang"],
           ["bayar", "Daftar pembayaran"],
@@ -337,7 +375,9 @@ export default function Tagihan({ mode }: { mode: "piutang" | "hutang" }) {
         ))}
       </div>
       {halaman === "sisa" && piutang && (
-        <PilihBuku nilai={buku} onPilih={(nilai) => { setBuku(nilai); setCari(""); setPilih({}); }} />
+        <div className="no-print">
+          <PilihBuku nilai={buku} onPilih={(nilai) => { setBuku(nilai); setCari(""); setPilih({}); }} />
+        </div>
       )}
       <input
         type="text"
@@ -350,10 +390,10 @@ export default function Tagihan({ mode }: { mode: "piutang" | "hutang" }) {
               ? "Cari pelanggan, proyek, atau nota..."
               : "Cari supplier atau nota..."
         }
-        className="border border-gray-300 rounded-lg px-3 py-2 text-sm w-full max-w-md mb-4"
+        className="no-print border border-gray-300 rounded-lg px-3 py-2 text-sm w-full max-w-md mb-4"
       />
-      {error && <p className="text-sm text-red-600 mb-3">{error}</p>}
-      {info && <p className="text-sm text-green-700 bg-green-50 rounded-lg px-3 py-2 mb-3">{info}</p>}
+      {error && <p className="no-print text-sm text-red-600 mb-3">{error}</p>}
+      {info && <p className="no-print text-sm text-green-700 bg-green-50 rounded-lg px-3 py-2 mb-3">{info}</p>}
       {halaman === "bayar" ? (
         memuatBayar || daftarBayar === null ? (
           <div className="bg-white rounded-xl border border-gray-200 p-8 text-center text-gray-400">Memuat pembayaran...</div>
@@ -367,7 +407,7 @@ export default function Tagihan({ mode }: { mode: "piutang" | "hutang" }) {
               <p className="text-sm font-medium text-gray-800">
                 {tampilanBayar.length} pembayaran · {formatRp(jumlahDaftar)}
               </p>
-              <p className="mt-1 text-xs text-gray-500">
+              <p className="no-print mt-1 text-xs text-gray-500">
                 Pembayaran sejak 1 Januari 2026. Tahun sebelumnya sudah termasuk di saldo awal, jadi tidak ditampilkan satu per satu. Nota lama yang di iPOS sudah lunas karena potongan ikut tampil di sini; potongan itu bukan uang keluar dari kas. Daftar ini tidak mengubah sisa nota.
               </p>
             </div>
@@ -412,14 +452,14 @@ export default function Tagihan({ mode }: { mode: "piutang" | "hutang" }) {
               Sisa {judulSisa} {formatRp(totalBuku)}
             </p>
             {!piutang && daftarPenuh && (
-              <p className="mt-1 text-xs text-gray-500">
+              <p className="no-print mt-1 text-xs text-gray-500">
                 {hutangRinci.map((akun) => `${akun.nama} ${formatRp(akun.saldo)}`).join(" · ")}
                 {susulanHutang > 0 ? ` · Pembayaran Bank BCA yang fakturnya sudah lunas ${formatRp(susulanHutang)}` : ""}
               </p>
             )}
           </div>
           {bolehBayar && terpilih.length > 0 && (
-            <div className="flex flex-wrap items-center gap-3 border-b border-gray-100 px-4 py-3">
+            <div className="no-print flex flex-wrap items-center gap-3 border-b border-gray-100 px-4 py-3">
               <p className="text-sm text-gray-800">
                 {terpilih.length} nota · sisa {formatRp(sisaTerpilih)}
                 {!pihakSama && (
@@ -443,7 +483,7 @@ export default function Tagihan({ mode }: { mode: "piutang" | "hutang" }) {
               <thead className="bg-gray-50">
                 <tr>
                   {bolehBayar && (
-                    <th className="px-4 py-3">
+                    <th className="no-print px-4 py-3">
                       <input
                         type="checkbox"
                         checked={tampilan.length > 0 && tampilan.every((r) => pilih[r.id])}
@@ -465,7 +505,7 @@ export default function Tagihan({ mode }: { mode: "piutang" | "hutang" }) {
                   return (
                     <tr key={r.id}>
                       {bolehBayar && (
-                        <td className="px-4 py-3">
+                        <td className="no-print px-4 py-3">
                           <input
                             type="checkbox"
                             checked={Boolean(pilih[r.id])}
@@ -478,12 +518,15 @@ export default function Tagihan({ mode }: { mode: "piutang" | "hutang" }) {
                       <td className="px-4 py-3 whitespace-nowrap">{r.tanggal}</td>
                       <td className="px-4 py-3">
                         {bolehBayar ? (
-                          <input
-                            type="date"
-                            value={r.jatuhTempo ?? ""}
-                            onChange={(e) => simpanTempo(r, e.target.value)}
-                            className={`border border-gray-300 rounded-lg px-2 py-1 ${lewat ? "text-red-600" : ""}`}
-                          />
+                          <>
+                            <input
+                              type="date"
+                              value={r.jatuhTempo ?? ""}
+                              onChange={(e) => simpanTempo(r, e.target.value)}
+                              className={`no-print border border-gray-300 rounded-lg px-2 py-1 ${lewat ? "text-red-600" : ""}`}
+                            />
+                            <span className={`rekap-cetak ${lewat ? "text-red-600" : ""}`}>{r.jatuhTempo ?? "—"}</span>
+                          </>
                         ) : (
                           <span className={lewat ? "text-red-600" : ""}>{r.jatuhTempo ?? "—"}</span>
                         )}
@@ -499,7 +542,7 @@ export default function Tagihan({ mode }: { mode: "piutang" | "hutang" }) {
         </div>
       )}
       {popupBayar && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 px-4 py-6">
+        <div className="no-print fixed inset-0 z-40 flex items-center justify-center bg-black/40 px-4 py-6">
           <div className="flex max-h-full w-full max-w-4xl flex-col rounded-xl bg-white p-5 shadow-lg">
             <h2 className="text-lg font-semibold text-gray-900">
               {piutang ? "Pembayaran piutang" : "Pembayaran hutang"}

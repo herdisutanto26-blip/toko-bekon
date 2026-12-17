@@ -7,7 +7,7 @@ import { muatJurnalTampil, type EntriJurnal } from "@/lib/akuntansi";
 import { useAuth } from "@/lib/auth";
 import { monthStartIso, todayIso } from "@/lib/format";
 import { bandingKode, type AkunPerkiraan } from "@/lib/perkiraan";
-import { Catatan, Rentang, Status, Uang } from "../ui";
+import { Catatan, KepalaLaporan, Rentang, Status, Uang } from "../ui";
 
 type ArahKas = "masuk" | "keluar" | "transfer";
 
@@ -134,11 +134,19 @@ export default function JurnalPage() {
   }
 
   return (
-    <div>
-      <h1 className="mb-2 text-2xl font-bold text-gray-800">Jurnal</h1>
-      <p className="mb-6 max-w-3xl text-sm text-gray-500">
-        Jurnal iPOS sampai 16 November 2026, satu kartu untuk tiap nomor transaksi. Kas masuk, kas keluar, dan transfer antar kas dicatat di sini.
-      </p>
+    <div className="laporan-cetak">
+      <KepalaLaporan
+        judul="Jurnal"
+        berkas={`Jurnal ${dari} sd ${sampai}`}
+        dari={dari}
+        sampai={sampai}
+        nonaktif={memuat || Boolean(error) || entri.length === 0}
+      >
+        <p className="max-w-3xl text-sm text-gray-500">
+          Jurnal iPOS sampai 16 November 2026, satu kartu untuk tiap nomor transaksi. Kas masuk, kas keluar, dan transfer antar kas dicatat di sini.
+        </p>
+      </KepalaLaporan>
+      <div className="no-print">
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -203,6 +211,7 @@ export default function JurnalPage() {
       </form>
       <Rentang dari={dari} sampai={sampai} onDari={setDari} onSampai={setSampai} />
       <Status memuat={memuat} error={error} />
+      </div>
       {!memuat && !error && entri.length === 0 && (
         <p className="text-sm text-gray-500">Belum ada jurnal pada rentang ini.</p>
       )}
@@ -258,9 +267,11 @@ export default function JurnalPage() {
           })}
         </div>
       )}
+      <div className="no-print">
       <Catatan>
         Daftar ini mengikuti jurnal iPOS per nota. Ringkasan laba rugi bulanan tetap dipakai di laporan Rugi Laba, dan tidak masuk ke Kas Kasir.
       </Catatan>
+      </div>
     </div>
   );
 }

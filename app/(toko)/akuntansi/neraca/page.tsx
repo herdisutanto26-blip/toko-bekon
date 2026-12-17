@@ -6,7 +6,7 @@ import { asetTetap, ekuitasBuku, hutangRinci, kasBank, kasLancar, kewajibanLain,
 import { pesanError } from "@/lib/format";
 import type { AkunPerkiraan } from "@/lib/perkiraan";
 import { jumlahKelompok, Susunan } from "../susunan";
-import { Baris, Catatan, Status } from "../ui";
+import { Baris, Catatan, KepalaLaporan, Status } from "../ui";
 
 const kosong: AngkaNeraca = {
   piutangUmum: 0,
@@ -58,9 +58,16 @@ export default function NeracaPage() {
   const ekuitas = jumlahKelompok(perkiraan, "3", nilai);
 
   return (
-    <div>
-      <h1 className="mb-6 text-2xl font-bold text-gray-800">Neraca</h1>
+    <div className="laporan-cetak">
+      <KepalaLaporan
+        judul="Neraca"
+        berkas="Neraca"
+        keterangan="Posisi sampai 30 November 2026"
+        nonaktif={memuat || Boolean(error)}
+      />
+      <div className="no-print">
       <Status memuat={memuat} error={error} />
+      </div>
       {!memuat && !error && (
         <section className="max-w-2xl rounded-xl border border-gray-200 bg-white p-5">
           <h2 className="mb-1 font-semibold text-gray-800">Posisi sampai 30 November 2026</h2>
@@ -69,9 +76,11 @@ export default function NeracaPage() {
           <Baris label="Jumlah kewajiban dan ekuitas" nilai={kewajiban + ekuitas} tebal garis />
         </section>
       )}
+      <div className="no-print">
       <Catatan>
         Angka mengikuti laporan neraca iPOS per 30 November 2026. Piutang di neraca adalah saldo buku, bukan jumlah faktur terbuka. Persediaan di neraca adalah saldo buku, bukan stok kali harga beli. Kas kasir dan Bank BCA juga memuat penjualan kasir serta pembayaran hutang yang di iPOS belum sempat dijurnal. Selisih buku iPOS menutup beda Rp 249.000 yang sudah ada di laporan iPOS sendiri. Nota baru sesudah saldo ini menambah piutang, hutang, atau persediaan.
       </Catatan>
+      </div>
     </div>
   );
 }

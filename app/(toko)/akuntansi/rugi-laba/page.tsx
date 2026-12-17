@@ -6,7 +6,7 @@ import { muatBebanJurnal, muatRugiLaba, type AngkaRugi } from "@/lib/akuntansi";
 import { monthStartIso, pesanError, todayIso } from "@/lib/format";
 import type { AkunPerkiraan } from "@/lib/perkiraan";
 import { jumlahKelompok, Susunan } from "../susunan";
-import { Baris, Catatan, Rentang, Status } from "../ui";
+import { Baris, Catatan, KepalaLaporan, Rentang, Status } from "../ui";
 
 const kosong: AngkaRugi = {
   jualUmum: 0,
@@ -95,10 +95,18 @@ export default function RugiLabaPage() {
   const labaRugi = labaUsaha + pendapatanLain - biayaLain;
 
   return (
-    <div>
-      <h1 className="mb-6 text-2xl font-bold text-gray-800">Rugi Laba</h1>
+    <div className="laporan-cetak">
+      <KepalaLaporan
+        judul="Rugi Laba"
+        berkas={`Rugi Laba ${dari} sd ${sampai}`}
+        dari={dari}
+        sampai={sampai}
+        nonaktif={memuat || Boolean(error)}
+      />
+      <div className="no-print">
       <Rentang dari={dari} sampai={sampai} onDari={setDari} onSampai={setSampai} />
       <Status memuat={memuat} error={error} />
+      </div>
       {!memuat && !error && (
         <section className="max-w-2xl rounded-xl border border-gray-200 bg-white p-5">
           <h2 className="mb-1 font-semibold text-gray-800">Laba rugi</h2>
@@ -111,9 +119,11 @@ export default function RugiLabaPage() {
           <Baris label="Laba rugi" nilai={labaRugi} tebal garis />
         </section>
       )}
+      <div className="no-print">
       <Catatan>
         Penjualan dan retur nota baru dihitung dari nota pada tanggal di atas. Faktur iPOS yang masih terbuka tidak dihitung lagi sebagai penjualan, karena laba rugi iPOS sampai 16 November 2026 sudah masuk dari buku besar. Harga pokok nota baru memakai harga beli pada baris nota.
       </Catatan>
+      </div>
     </div>
   );
 }

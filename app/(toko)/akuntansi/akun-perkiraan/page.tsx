@@ -10,6 +10,7 @@ import {
   type AkunPerkiraan,
   type JenisPerkiraan,
 } from "@/lib/perkiraan";
+import { KepalaLaporan } from "../ui";
 
 const kosong = { id: "", jenis: "akun" as JenisPerkiraan, indukId: "", nama: "", aktif: true };
 
@@ -137,11 +138,13 @@ export default function AkunPerkiraanPage() {
   }
 
   return (
-    <div>
-      <h1 className="mb-2 text-2xl font-bold text-gray-800">Akun Perkiraan</h1>
-      <p className="mb-6 max-w-3xl text-sm text-gray-600">
-        Kelompok adalah judul. Detail adalah akun di bawah kelompok itu. Kode terisi otomatis dari kelompok yang dipilih, lalu tidak berubah supaya jurnal lama tetap cocok. Saldo tidak diisi di halaman ini.
-      </p>
+    <div className="laporan-cetak">
+      <KepalaLaporan judul="Akun Perkiraan" berkas="Akun Perkiraan" nonaktif={memuat || Boolean(error) || daftar.length === 0}>
+        <p className="max-w-3xl text-sm text-gray-600">
+          Kelompok adalah judul. Detail adalah akun di bawah kelompok itu. Kode terisi otomatis dari kelompok yang dipilih, lalu tidak berubah supaya jurnal lama tetap cocok. Saldo tidak diisi di halaman ini.
+        </p>
+      </KepalaLaporan>
+      <div className="no-print">
       {error && <p className="mb-4 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
       {info && <p className="mb-4 text-sm text-green-700">{info}</p>}
       <div className="mb-4 flex gap-2">
@@ -222,6 +225,7 @@ export default function AkunPerkiraanPage() {
           </div>
         </form>
       )}
+      </div>
 
       {memuat ? (
         <p className="text-sm text-gray-500">Memuat...</p>
@@ -233,7 +237,7 @@ export default function AkunPerkiraanPage() {
                 <th className="px-4 py-3">Kode</th>
                 <th className="px-4 py-3">Nama</th>
                 <th className="px-4 py-3">Jenis</th>
-                <th className="px-4 py-3"></th>
+                <th className="no-print px-4 py-3"></th>
               </tr>
             </thead>
             <tbody>
@@ -279,7 +283,7 @@ function BarisPohon({
             <td className="px-4 py-3 whitespace-nowrap" style={{ paddingLeft: `${1 + kedalaman * 1.25}rem` }}>{akun.kode}</td>
             <td className={`px-4 py-3 ${akun.jenis === "kelompok" ? "font-semibold text-gray-900" : "text-gray-800"}`}>{akun.nama}</td>
             <td className="px-4 py-3 text-gray-500">{akun.jenis === "kelompok" ? "Kelompok" : "Detail"}{akun.aktif ? "" : " · nonaktif"}</td>
-            <td className="px-4 py-3 text-right whitespace-nowrap">
+            <td className="no-print px-4 py-3 text-right whitespace-nowrap">
               {akun.jenis === "kelompok" && (
                 <button type="button" onClick={() => onTambah(akun)} className="mr-3 text-orange-700 hover:underline">Tambah</button>
               )}

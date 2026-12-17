@@ -9,8 +9,11 @@ function teksAngkaUang(n: number) {
 }
 
 export function formatRp(n: number) {
-  const nilai = normalisasiUang(Number(n) || 0) ?? 0;
-  return "Rp " + teksAngkaUang(nilai);
+  const angka = Number(n);
+  if (!Number.isFinite(angka)) return "Rp 0";
+  const sen = Math.round(angka * 100) / 100;
+  const teks = teksAngkaUang(Math.abs(sen));
+  return sen < 0 ? `-Rp ${teks}` : `Rp ${teks}`;
 }
 
 /**
