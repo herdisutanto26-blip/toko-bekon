@@ -272,9 +272,9 @@ export default function AksesPage() {
             </label>
             {draft.peran === "admin" && (
               <label className="text-xs text-gray-500 md:col-span-2">
-                PIN hapus pesanan
+                PIN hapus
                 <input value={pinHapus} onChange={(e) => setPinHapus(e.target.value)} type="password" autoComplete="new-password" placeholder="Kosongkan jika tidak diganti" className={`${input} mt-1`} />
-                <span className="mt-1 block text-gray-400">Khusus menghapus pesanan pembelian. Tidak sama dengan kata sandi masuk.</span>
+                <span className="mt-1 block text-gray-400">Dipakai kepala toko untuk menghapus pesanan pembelian dan untuk mengubah atau menghapus jurnal. Tidak sama dengan kata sandi masuk.</span>
               </label>
             )}
             <label className="text-xs text-gray-500">
