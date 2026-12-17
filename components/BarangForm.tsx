@@ -71,6 +71,13 @@ type Pihak = { id: string; nama: string; telepon?: string | null; alamat?: strin
 type CaraBayar = "kasir" | "transfer" | "tempo";
 type LampiranPb = { nama: string; tampil: string; produkId: string | null; jenis: string };
 
+type PesananKas = {
+  id: string;
+  nomor_pb: string;
+  cara_bayar?: string | null;
+  akun_kas?: string | null;
+};
+
 const REKENING = [
   { kode: "1-1120", nama: "Bank BCA" },
   { kode: "1-1130", nama: "Bank BSI" },
@@ -284,7 +291,7 @@ export default function BarangForm({
         })) : [{ key: "1", produk_id: "", satuan: "", konversi: "1", qty: "1", harga: "" }]);
         setCadangan(pakai);
 
-        let pb: { id: string; nomor_pb: string; cara_bayar?: string | null; akun_kas?: string | null } | null = null;
+        let pb: PesananKas | null = null;
         const po = await db()
           .from("pesanan_pembelian")
           .select("id,nomor_pb,cara_bayar,akun_kas")
@@ -293,9 +300,9 @@ export default function BarangForm({
         if (batal) return;
         if (po.error && /cara_bayar|akun_kas/i.test(po.error.message)) {
           const ulang = await db().from("pesanan_pembelian").select("id,nomor_pb").eq("pembelian_id", notaId).maybeSingle();
-          pb = ulang.data as typeof pb;
+          pb = ulang.data as PesananKas | null;
         } else {
-          pb = po.data as typeof pb;
+          pb = po.data as PesananKas | null;
         }
         if (!pb) {
           const cocok = (row.catatan ?? "").match(/PB[\s-]*(\d{6})[\s-]*(\d+)/i);
@@ -310,9 +317,9 @@ export default function BarangForm({
             if (batal) return;
             if (poCatatan.error && /cara_bayar|akun_kas/i.test(poCatatan.error.message)) {
               const ulang = await db().from("pesanan_pembelian").select("id,nomor_pb").ilike("nomor_pb", `%${potong}%`).limit(1).maybeSingle();
-              pb = ulang.data as typeof pb;
+              pb = ulang.data as PesananKas | null;
             } else {
-              pb = poCatatan.data as typeof pb;
+              pb = poCatatan.data as PesananKas | null;
             }
           }
         }
