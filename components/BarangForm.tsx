@@ -76,6 +76,35 @@ const REKENING = [
   { kode: "1-1130", nama: "Bank BSI" },
 ];
 
+function namaKas(kode: string) {
+  if (kode === "1-1110") return "Kas kasir";
+  if (kode === "1-1120") return "Bank BCA";
+  if (kode === "1-1130") return "Bank BSI";
+  return kode;
+}
+
+function teksKasPembelian(cara: string | null, kode: string[], lunas: boolean, adaJurnal: boolean) {
+  const nama = kode.map((item) => `${namaKas(item)} (${item})`);
+  const daftar = nama.length === 0 ? "" : nama.length === 1 ? nama[0] : `${nama.slice(0, -1).join(", ")} dan ${nama[nama.length - 1]}`;
+  if (daftar && (adaJurnal || cara === "tunai" || cara === "transfer")) {
+    return lunas
+      ? `Sudah lunas. Uang keluar dari ${daftar}.`
+      : `Uang yang sudah dibayar keluar dari ${daftar}. Sisa tetap hutang.`;
+  }
+  if (cara === "tunai") {
+    return lunas
+      ? "Sudah lunas. Uang keluar dari Kas kasir (1-1110)."
+      : "Uang yang sudah dibayar keluar dari Kas kasir (1-1110). Sisa tetap hutang.";
+  }
+  if (cara === "transfer") {
+    return "Dibayar transfer, tetapi rekening kas atau bank belum tercatat di pesanan.";
+  }
+  if (cara === "tempo") {
+    return "Hutang. Belum keluar dari kas atau bank. Akun kas atau bank dipilih saat hutang dilunasi.";
+  }
+  return "Kosong berarti nota lunas. Akun kas atau bank dipilih saat hutang dilunasi, bukan di form ini.";
+}
+
 export default function BarangForm({
   mode,
   tanpaKartu,
@@ -123,6 +152,7 @@ export default function BarangForm({
   const [penerimaBekon, setPenerimaBekon] = useState("");
   const [lampiranPb, setLampiranPb] = useState<LampiranPb[]>([]);
   const [nomorPb, setNomorPb] = useState("");
+  const [penjelasanKas, setPenjelasanKas] = useState("");
   const [lihatFoto, setLihatFoto] = useState<string | null>(null);
 
   useEffect(() => {
@@ -254,28 +284,50 @@ export default function BarangForm({
         })) : [{ key: "1", produk_id: "", satuan: "", konversi: "1", qty: "1", harga: "" }]);
         setCadangan(pakai);
 
-        let pb: { id: string; nomor_pb: string } | null = null;
-        const { data: po } = await db()
+        let pb: { id: string; nomor_pb: string; cara_bayar?: string | null; akun_kas?: string | null } | null = null;
+        const po = await db()
           .from("pesanan_pembelian")
-          .select("id,nomor_pb")
+          .select("id,nomor_pb,cara_bayar,akun_kas")
           .eq("pembelian_id", notaId)
           .maybeSingle();
         if (batal) return;
-        pb = po as { id: string; nomor_pb: string } | null;
+        if (po.error && /cara_bayar|akun_kas/i.test(po.error.message)) {
+          const ulang = await db().from("pesanan_pembelian").select("id,nomor_pb").eq("pembelian_id", notaId).maybeSingle();
+          pb = ulang.data as typeof pb;
+        } else {
+          pb = po.data as typeof pb;
+        }
         if (!pb) {
           const cocok = (row.catatan ?? "").match(/PB[\s-]*(\d{6})[\s-]*(\d+)/i);
           if (cocok) {
             const potong = `${cocok[1]}-${cocok[2]}`;
-            const { data: poCatatan } = await db()
+            const poCatatan = await db()
               .from("pesanan_pembelian")
-              .select("id,nomor_pb")
+              .select("id,nomor_pb,cara_bayar,akun_kas")
               .ilike("nomor_pb", `%${potong}%`)
               .limit(1)
               .maybeSingle();
             if (batal) return;
-            pb = poCatatan as { id: string; nomor_pb: string } | null;
+            if (poCatatan.error && /cara_bayar|akun_kas/i.test(poCatatan.error.message)) {
+              const ulang = await db().from("pesanan_pembelian").select("id,nomor_pb").ilike("nomor_pb", `%${potong}%`).limit(1).maybeSingle();
+              pb = ulang.data as typeof pb;
+            } else {
+              pb = poCatatan.data as typeof pb;
+            }
           }
         }
+        const pelunasan = await db().from("pelunasan_hutang").select("jurnal_id").eq("pembelian_id", notaId);
+        if (batal) return;
+        const jurnalIds = ((pelunasan.data ?? []) as { jurnal_id: string | null }[]).map((item) => item.jurnal_id).filter((id): id is string => Boolean(id));
+        const kodeKas = new Set<string>();
+        if (pb?.akun_kas) kodeKas.add(pb.akun_kas);
+        if (jurnalIds.length > 0) {
+          const akun = await db().from("jurnal_baris").select("kode,kredit").in("jurnal_id", jurnalIds).gt("kredit", 0);
+          for (const barisKas of (akun.data ?? []) as { kode: string; kredit: number }[]) {
+            if (barisKas.kode.startsWith("1-11")) kodeKas.add(barisKas.kode);
+          }
+        }
+        setPenjelasanKas(teksKasPembelian(pb?.cara_bayar ?? null, [...kodeKas], lunas, jurnalIds.length > 0));
         if (!pb) {
           setNomorPb("");
           setLampiranPb([]);
@@ -662,6 +714,11 @@ export default function BarangForm({
             Dibayar sekarang (kosong = lunas)
             <InputUang value={dibayar} onChange={setDibayar} className="mt-1 w-full border border-gray-300 rounded-lg px-3 py-2 text-right" />
           </label>
+        )}
+        {!jual && (
+          <p className="text-xs leading-5 text-gray-600 md:col-span-3">
+            {penjelasanKas || "Kosong berarti nota lunas. Akun kas atau bank dipilih saat hutang dilunasi, bukan di form ini."}
+          </p>
         )}
         <label className="text-sm text-gray-600 md:col-span-3">
           Catatan

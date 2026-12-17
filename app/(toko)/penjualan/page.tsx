@@ -337,8 +337,10 @@ export default function PenjualanPage() {
     }
   }
 
+  const bolehTandaiSerah = user?.peran === "kasir" && !user.latihan;
+
   async function tandaiSerah(id: string, aksi: AksiSerah) {
-    if (!user || user.latihan || serahId) return;
+    if (!user || !bolehTandaiSerah || serahId) return;
     setSerahId(id);
     setError("");
     const sudah = aksi === "sudah";
@@ -392,10 +394,15 @@ export default function PenjualanPage() {
         nilai={buku}
         onPilih={(nilai) => { setBuku(nilai); setCari(""); setDari(""); setSampai(""); setTambah(false); setUbahId(null); }}
       />
+      {buku !== "bekon" && !bolehTandaiSerah && (
+        <p className="mb-4 text-sm text-gray-500">
+          Tanda sudah diambil atau dikirim hanya bisa ditekan kasir, karena kasir yang mengecek barang keluar.
+        </p>
+      )}
       {buku === "bekon" && (
         <p className="mb-4 text-sm text-gray-500">
           Mundur ke pesanan bila Bekon Pro masih merevisi jumlah atau tambahan. Batalkan bila pesanan di Bekon Pro sudah dihapus atau tidak jadi. Keduanya mengembalikan stok dan menghapus piutang nota, dan wajib PIN hapus.
-          Belum diambil/kirim berarti gudang Bekon Pro belum menekan konfirmasi terima barang. Sudah berarti konfirmasi itu sudah ada. Tanda ini mengikuti Bekon Pro, tidak diisi dari sini. Nota kasir dan back office tetap ditandai manual.
+          Belum diambil/kirim berarti gudang Bekon Pro belum menekan konfirmasi terima barang. Sudah berarti konfirmasi itu sudah ada. Tanda ini mengikuti Bekon Pro, tidak diisi dari sini. Nota kasir dan back office ditandai kasir dari daftar ini.
         </p>
       )}
       {!otomatisBekon && buku === "bekon" && (
@@ -470,7 +477,7 @@ export default function PenjualanPage() {
               rows={daftar}
               onPilih={(id) => { setPesan(""); setTambah(false); setUbahId(id); }}
               tampilSerah={siapSerah}
-              onSerah={siapSerah ? (id, aksi) => { void tandaiSerah(id, aksi); } : undefined}
+              onSerah={siapSerah && bolehTandaiSerah ? (id, aksi) => { void tandaiSerah(id, aksi); } : undefined}
               serahId={serahId}
             />
           )}

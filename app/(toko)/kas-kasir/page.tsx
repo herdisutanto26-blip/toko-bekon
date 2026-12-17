@@ -89,17 +89,15 @@ function akarKode(daftar: AkunPerkiraan[], akun: AkunPerkiraan) {
   return (sekarang?.kode ?? akun.kode).split("-")[0];
 }
 
-function akunLawan(daftar: AkunPerkiraan[], akar: "4" | "5") {
-  const tolak = new Set(akar === "4" ? ["4-1020", "4-1030"] : ["5-1000", "5-1010"]);
+function akunDetail(daftar: AkunPerkiraan[], akar: string) {
   return daftar
-    .filter((akun) => akun.aktif && akun.jenis === "akun" && !tolak.has(akun.kode) && akarKode(daftar, akun) === akar)
+    .filter((akun) => akun.aktif && akun.jenis === "akun" && akarKode(daftar, akun) === akar)
     .sort((a, b) => bandingKode(a.kode, b.kode));
 }
 
-function akunKasLain(daftar: AkunPerkiraan[]) {
-  const tolak = new Set(["1-1110", "1-1300", "1-1310", "1-1320"]);
+function akunKasLawan(daftar: AkunPerkiraan[]) {
   return daftar
-    .filter((akun) => akun.aktif && akun.jenis === "akun" && akun.kode.startsWith("1-1") && !tolak.has(akun.kode))
+    .filter((akun) => akun.aktif && akun.jenis === "akun" && akun.kode.startsWith("1-11") && akun.kode !== "1-1110")
     .sort((a, b) => bandingKode(a.kode, b.kode));
 }
 
@@ -331,9 +329,10 @@ export default function KasKasirPage() {
     setAwal(String(Math.round(buku.awal)));
   }, [buku]);
 
-  const kasLain = akunKasLain(perkiraan);
-  const pendapatan = akunLawan(perkiraan, "4");
-  const biaya = akunLawan(perkiraan, "5");
+  const kasLawan = akunKasLawan(perkiraan);
+  const pendapatan = akunDetail(perkiraan, "4");
+  const beban = akunDetail(perkiraan, "5");
+  const biaya = akunDetail(perkiraan, "6");
   const harus = buku?.harus ?? lembar?.harus ?? 0;
   const selisih = lembar?.uang_hitung == null ? null : lembar.uang_hitung - harus;
   const catatanSelisih = selisih == null ? "Belum dihitung" : selisih === 0 ? "Pas" : selisih > 0 ? "Lebih" : "Kurang";
@@ -373,7 +372,7 @@ export default function KasKasirPage() {
     const jumlah = arah === "masuk" ? jumlahMasuk : jumlahKeluar;
     const kodeLawan = arah === "masuk" ? kodeMasuk : kodeKeluar;
     void jalankan(async () => {
-      if (!kodeLawan) throw new Error(arah === "masuk" ? "Pilih akun kas atau pendapatan" : "Pilih akun kas atau biaya");
+      if (!kodeLawan) throw new Error(arah === "masuk" ? "Pilih akun kas atau pendapatan" : "Pilih akun kas, beban, atau biaya");
       await rpc("catat_mutasi_kas", {
         tanggal,
         arah,
@@ -409,7 +408,7 @@ export default function KasKasirPage() {
           <div>
             <h1 className="text-2xl font-bold text-gray-800">Kas Kasir</h1>
             <p className="mt-1 max-w-2xl text-sm text-gray-500">
-              Satu lembar untuk laci toko. Penjualan dan pelunasan kasir masuk sendiri. Uang lain bisa dicatat sebagai pendapatan, biaya, atau transfer ke kas lain. Beli barang dicatat di menu Pembelian.
+              Satu lembar untuk laci toko. Penjualan dan pelunasan kasir masuk sendiri. Uang masuk lain memakai akun kas atau pendapatan. Uang keluar memakai akun kas, beban, atau biaya. Beli barang dicatat di menu Pembelian.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -472,7 +471,7 @@ export default function KasKasirPage() {
 
             <section className="mb-6 rounded-xl border border-gray-200 bg-white p-4">
               <h2 className="mb-1 font-semibold text-gray-800">Uang masuk</h2>
-              <p className="mb-2 text-sm text-gray-500">Penjualan dan pelunasan kasir muncul sendiri. Uang lain yang masuk ke laci bisa dari kas lain atau akun pendapatan.</p>
+              <p className="mb-2 text-sm text-gray-500">Penjualan dan pelunasan kasir muncul sendiri. Uang lain yang masuk ke laci memakai akun kas atau pendapatan dari Akun Perkiraan.</p>
               {masukBuku.length === 0 ? <p className="text-sm text-gray-500">Belum ada uang masuk ke kasir pada tanggal ini.</p> : masukBuku.map((row, i) => (
                 <BarisKas
                   key={`${row.nomor}-${row.id}-${i}`}
@@ -485,7 +484,7 @@ export default function KasKasirPage() {
                 />
               ))}
               <FormManual
-                grup={[{ label: "Transfer dari kas lain", akun: kasLain }, { label: "Pendapatan", akun: pendapatan }]}
+                grup={[{ label: "Kas", akun: kasLawan }, { label: "Pendapatan", akun: pendapatan }]}
                 kode={kodeMasuk}
                 onKode={setKodeMasuk}
                 ket={ketMasuk}
@@ -501,7 +500,7 @@ export default function KasKasirPage() {
 
             <section className="mb-6 rounded-xl border border-gray-200 bg-white p-4">
               <h2 className="mb-1 font-semibold text-gray-800">Uang keluar</h2>
-              <p className="mb-2 text-sm text-gray-500">Retur tunai muncul sendiri. Uang yang diambil dari laci ke kas kecil atau kas lain pilih akun kas. Bensin, gaji, dan sewa pilih akun biaya. Beli barang dicatat di menu Pembelian.</p>
+              <p className="mb-2 text-sm text-gray-500">Retur tunai muncul sendiri. Lawan akun mengikuti Akun Perkiraan: kas, beban, atau biaya. Beli barang dicatat di menu Pembelian.</p>
               {keluarBuku.length === 0 ? (
                 <p className="text-sm text-gray-500">Belum ada uang keluar.</p>
               ) : keluarBuku.map((row, i) => (
@@ -516,7 +515,7 @@ export default function KasKasirPage() {
                 />
               ))}
               <FormManual
-                grup={[{ label: "Transfer ke kas lain", akun: kasLain }, { label: "Biaya", akun: biaya }]}
+                grup={[{ label: "Kas", akun: kasLawan }, { label: "Beban", akun: beban }, { label: "Biaya", akun: biaya }]}
                 kode={kodeKeluar}
                 onKode={setKodeKeluar}
                 ket={ketKeluar}
@@ -526,7 +525,7 @@ export default function KasKasirPage() {
                 onSimpan={() => catat("keluar")}
                 sibuk={sibuk}
                 tombol="Tambah keluar"
-                kosong="Belum ada akun kas atau biaya. Tambah dulu di menu Akun Perkiraan."
+                kosong="Belum ada akun kas, beban, atau biaya. Tambah dulu di menu Akun Perkiraan."
               />
             </section>
           </>

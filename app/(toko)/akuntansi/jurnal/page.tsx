@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import InputUang from "@/components/InputUang";
 import { db, hashPin, rpc } from "@/lib/api";
 import { muatJurnalTampil, type EntriJurnal } from "@/lib/akuntansi";
@@ -92,7 +92,7 @@ export default function JurnalPage() {
   const [pinHapus, setPinHapus] = useState("");
   const [pinError, setPinError] = useState("");
   const [menghapus, setMenghapus] = useState(false);
-  const formRef = useRef<HTMLFormElement>(null);
+  const [formBuka, setFormBuka] = useState(false);
   const bolehUbah = user?.peran === "admin" && !user.latihan;
 
   useEffect(() => {
@@ -142,6 +142,7 @@ export default function JurnalPage() {
   }, akunSemua);
 
   function kosongkanForm() {
+    setFormBuka(false);
     setEditId(null);
     setEditNomor("");
     setUmum(false);
@@ -149,6 +150,24 @@ export default function JurnalPage() {
     setKeterangan("");
     setJumlah("");
     setPin("");
+    setGalat("");
+  }
+
+  function bukaBaru() {
+    setEditId(null);
+    setEditNomor("");
+    setUmum(false);
+    setBarisEdit([]);
+    setArah("masuk");
+    setTanggal(todayIso());
+    setKodeKas("");
+    setKodeLawan("");
+    setKeterangan("");
+    setJumlah("");
+    setPin("");
+    setGalat("");
+    setPesan("");
+    setFormBuka(true);
   }
 
   function mulaiUbah(item: EntriJurnal) {
@@ -177,7 +196,7 @@ export default function JurnalPage() {
         kredit: baris.kredit ? String(baris.kredit) : "",
       })));
     }
-    formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    setFormBuka(true);
   }
 
   async function pinKepala(mentah: string) {
@@ -351,21 +370,29 @@ export default function JurnalPage() {
           Jurnal iPOS sampai 16 November 2026, satu kartu untuk tiap nomor transaksi. Kas masuk, kas keluar, dan transfer antar kas dicatat di sini. Admin (kepala toko) dapat mengubah atau menghapus jurnal dengan PIN hapus.
         </p>
       </KepalaLaporan>
-      <div className="no-print">
+      <div className="no-print mb-4 flex flex-wrap items-center gap-3">
+        <button type="button" onClick={bukaBaru} className="rounded-lg bg-orange-600 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-700">
+          Jurnal baru
+        </button>
+        {pesan && <p className="text-sm text-green-700">{pesan}</p>}
+      </div>
+      {formBuka && (
+      <div className="no-print fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-3 sm:items-center sm:p-4">
+      <div className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
+      <div className="flex items-start justify-between gap-3 border-b border-gray-200 px-5 py-4">
+        <div>
+          <h2 className="font-semibold text-gray-900">{editId ? `Ubah ${editNomor}` : "Jurnal baru"}</h2>
+          {editId && <p className="mt-1 text-sm text-gray-500">Nomor jurnal tetap. Simpan memakai PIN hapus, bukan kata sandi masuk.</p>}
+        </div>
+        <button type="button" onClick={kosongkanForm} disabled={menyimpan} className="inline-flex h-10 w-10 items-center justify-center text-2xl leading-none text-gray-900 disabled:opacity-50" aria-label="Tutup">&times;</button>
+      </div>
       <form
-        ref={formRef}
         onSubmit={(e) => {
           e.preventDefault();
           void simpan();
         }}
-        className="mb-6 max-w-3xl rounded-xl border border-gray-200 bg-white p-4"
+        className="overflow-y-auto px-5 py-5"
       >
-        {editId && (
-          <div className="mb-3">
-            <p className="font-semibold text-gray-900">Ubah {editNomor}</p>
-            <p className="text-sm text-gray-500">Nomor jurnal tetap. Simpan memakai PIN hapus, bukan kata sandi masuk.</p>
-          </div>
-        )}
         {!umum && <div className="mb-3 flex flex-wrap gap-2">
           {([
             ["masuk", "Kas masuk"],
@@ -478,15 +505,16 @@ export default function JurnalPage() {
           <button type="submit" disabled={menyimpan} className="rounded-lg bg-orange-600 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-700 disabled:opacity-50">
             {menyimpan ? "Menyimpan..." : editId ? "Simpan perubahan" : "Simpan jurnal"}
           </button>
-          {editId && (
-            <button type="button" onClick={kosongkanForm} disabled={menyimpan} className="rounded-lg border border-gray-300 px-4 py-2 text-sm text-gray-700 disabled:opacity-50">
-              Batal
-            </button>
-          )}
+          <button type="button" onClick={kosongkanForm} disabled={menyimpan} className="rounded-lg border border-gray-300 px-4 py-2 text-sm text-gray-700 disabled:opacity-50">
+            Batal
+          </button>
         </div>
-        {pesan && <p className="mt-3 text-sm text-green-700">{pesan}</p>}
         {galat && <p className="mt-3 text-sm text-red-600">{galat}</p>}
       </form>
+      </div>
+      </div>
+      )}
+      <div className="no-print">
       <Rentang dari={dari} sampai={sampai} onDari={setDari} onSampai={setSampai} />
       <Status memuat={memuat} error={error} />
       </div>

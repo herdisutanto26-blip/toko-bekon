@@ -548,12 +548,12 @@ begin
     select kode, induk_id into v_akar, v_induk from toko.akun_perkiraan where id = v_induk;
   end loop;
   v_akar := split_part(v_akar, '-', 1);
-  v_kas := v_kode like '1-1%' and v_kode not in ('1-1110', '1-1300', '1-1310', '1-1320');
-  if v_arah = 'masuk' and not (v_kas or (v_akar = '4' and v_kode not in ('4-1020', '4-1030'))) then
-    raise exception 'Uang masuk memakai akun kas lain atau akun pendapatan';
+  v_kas := v_kode like '1-11%' and v_kode <> '1-1110';
+  if v_arah = 'masuk' and not (v_kas or v_akar = '4') then
+    raise exception 'Uang masuk memakai akun kas atau akun pendapatan';
   end if;
-  if v_arah = 'keluar' and not (v_kas or (v_akar = '5' and v_kode not in ('5-1000', '5-1010'))) then
-    raise exception 'Uang keluar memakai akun kas lain atau akun biaya';
+  if v_arah = 'keluar' and not (v_kas or v_akar in ('5', '6')) then
+    raise exception 'Uang keluar memakai akun kas, beban, atau biaya';
   end if;
   if v_arah = 'masuk' then
     v_jurnal := toko.jurnal_kas_masuk(
