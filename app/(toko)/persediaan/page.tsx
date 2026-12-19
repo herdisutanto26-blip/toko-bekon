@@ -6,7 +6,7 @@ import { db, rpc, semua } from "@/lib/api";
 import { muatSusulanBuku, nilaiStokAwal, persediaanBuku } from "@/lib/akuntansi";
 import { bolehLihatHargaBeli, useAuth } from "@/lib/auth";
 import { formatRp, pesanError, todayIso } from "@/lib/format";
-import { LencanaBarang, muatJejakBarang, tandaBarang, TombolSaringTanda, type JejakBarang, type SaringTanda } from "@/lib/tanda-barang";
+import { muatJejakBarang, tandaBarang, type JejakBarang } from "@/lib/tanda-barang";
 
 type Kemasan = { satuan: string; konversi: number | null; harga_jual: number | null };
 
@@ -177,8 +177,8 @@ export default function PersediaanPage() {
   const [susulan, setSusulan] = useState(0);
   const [nota, setNota] = useState<Nota[]>([]);
   const [cari, setCari] = useState("");
-  const [saring, setSaring] = useState<SaringTanda | null>(null);
   const [jejak, setJejak] = useState<JejakBarang | null>(null);
+  const [jejakGagal, setJejakGagal] = useState(false);
   const [memuat, setMemuat] = useState(true);
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
@@ -208,27 +208,15 @@ export default function PersediaanPage() {
   async function muat() {
     setMemuat(true);
     setError("");
-    const [produk, nonaktif] = await Promise.all([
-      semua<Barang>((dari, sampai) =>
-        db()
-          .from("produk")
-          .select("id,nama,kode_sku,stok,harga_beli,harga_jual,satuan(nama),kemasan:produk_kemasan(satuan,konversi,harga_jual)")
-          .eq("aktif", true)
-          .order("nama")
-          .range(dari, sampai)
-      ),
-      semua<Barang>((dari, sampai) =>
-        db()
-          .from("produk")
-          .select("id,nama,kode_sku,stok,harga_beli,harga_jual,satuan(nama),kemasan:produk_kemasan(satuan,konversi,harga_jual)")
-          .eq("aktif", false)
-          .order("nama")
-          .range(dari, sampai)
-      ).catch(() => [] as Barang[]),
-    ]);
-    const hidup = produk.map((item) => ({ ...item, aktif: true }));
-    const referensi = nonaktif.map((item) => ({ ...item, aktif: false }));
-    setBarang([...hidup, ...referensi].sort((a, b) => a.nama.localeCompare(b.nama, "id")));
+    const produk = await semua<Barang>((dari, sampai) =>
+      db()
+        .from("produk")
+        .select("id,nama,kode_sku,stok,harga_beli,harga_jual,satuan(nama),kemasan:produk_kemasan(satuan,konversi,harga_jual)")
+        .eq("aktif", true)
+        .order("nama")
+        .range(dari, sampai)
+    );
+    setBarang(produk.map((item) => ({ ...item, aktif: true })));
     const buku = await muatSusulanBuku();
     setSusulan(buku.persediaan);
     const riwayat = await db()
@@ -282,30 +270,24 @@ export default function PersediaanPage() {
       setMemuat(false);
       setError(err instanceof Error ? err.message : "Gagal memuat persediaan");
     });
-    muatJejakBarang().then(setJejak).catch(() => {});
+    muatJejakBarang().then(setJejak).catch(() => setJejakGagal(true));
   }, []);
 
   const tampil = useMemo(() => {
     const kata = cari.trim().toLowerCase();
     return barang.filter((item) => {
-      const tanda = tandaBarang(item, jejak);
-      if (saring === "stok0" && !tanda.referensi) return false;
-      if (saring === "stokAda" && !tanda.belumKeluar) return false;
+      if (item.aktif === false) return false;
+      if (!jejakGagal) {
+        const tanda = tandaBarang(item, jejak);
+        if (tanda.referensi || tanda.belumKeluar) return false;
+      }
       if (!kata) return true;
       const satuan = daftarSatuan(item).map((unit) => unit.satuan).join(" ");
       return item.nama.toLowerCase().includes(kata)
         || (item.kode_sku ?? "").toLowerCase().includes(kata)
         || satuan.toLowerCase().includes(kata);
     });
-  }, [barang, cari, saring, jejak]);
-
-  const jumlahSaring = useMemo(() => {
-    if (!saring || !jejak) return null;
-    return barang.filter((item) => {
-      const tanda = tandaBarang(item, jejak);
-      return saring === "stok0" ? tanda.referensi : tanda.belumKeluar;
-    }).length;
-  }, [barang, jejak, saring]);
+  }, [barang, cari, jejak, jejakGagal]);
 
   const hidup = barang.filter((item) => item.aktif !== false);
   const nilaiStok = hidup.reduce((s, item) => s + Number(item.stok) * Number(item.harga_beli), 0);
@@ -798,12 +780,7 @@ export default function PersediaanPage() {
         placeholder="Cari stok: nama atau SKU"
         className="mb-2 w-full max-w-sm rounded-lg border border-gray-300 px-3 py-2 text-sm"
       />
-      <TombolSaringTanda nilai={saring} onUbah={setSaring} jumlah={jumlahSaring} />
-      {saring && jejak == null && (
-        <p className="mb-3 text-sm text-gray-500">Membaca riwayat transaksi semua bahan...</p>
-      )}
-
-      {memuat ? (
+      {memuat || (jejak == null && !jejakGagal) ? (
         <p className="text-sm text-gray-500">Memuat...</p>
       ) : (
         <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white">
@@ -821,24 +798,16 @@ export default function PersediaanPage() {
               </tr>
             </thead>
             <tbody>
-              {(saring ? tampil : tampil.slice(0, 200)).map((item) => {
+              {tampil.slice(0, 200).map((item) => {
                 const units = daftarSatuan(item);
                 const banyak = units.length > 1;
-                const tanda = tandaBarang(item, jejak);
                 return (
-                  <tr key={item.id} className={`border-t border-gray-100 ${tanda.belumKeluar ? "bg-red-50" : tanda.referensi ? "bg-amber-50" : ""}`}>
+                  <tr key={item.id} className="border-t border-gray-100">
                     <td className="px-4 py-3 text-gray-700">{item.kode_sku ?? "-"}</td>
                     <td className="px-4 py-3 font-medium text-gray-900">
-                      <span className="inline-flex flex-wrap items-center">
-                        <button type="button" onClick={() => setKartu(item)} className="text-left text-merek-biru-tua hover:underline">
-                          {item.nama}
-                        </button>
-                        <LencanaBarang
-                          referensi={tanda.referensi}
-                          belumKeluar={tanda.belumKeluar}
-                          onSaring={(jenis) => setSaring((sekarang) => sekarang === jenis ? null : jenis)}
-                        />
-                      </span>
+                      <button type="button" onClick={() => setKartu(item)} className="text-left text-merek-biru-tua hover:underline">
+                        {item.nama}
+                      </button>
                     </td>
                     <td className="px-4 py-3 text-gray-700">
                       {banyak ? (
@@ -908,7 +877,7 @@ export default function PersediaanPage() {
           </table>
         </div>
       )}
-      {!memuat && !saring && tampil.length > 200 && (
+      {!memuat && (jejak != null || jejakGagal) && tampil.length > 200 && (
         <p className="mt-2 text-sm text-gray-500">Menampilkan 200 dari {tampil.length} barang. Persempit pencarian untuk melihat yang lain. Nilai di atas tetap menghitung semua stok.</p>
       )}
 
