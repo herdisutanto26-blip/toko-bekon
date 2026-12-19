@@ -9,7 +9,7 @@ import { useAuth } from "@/lib/auth";
 import { formatRp, todayIso } from "@/lib/format";
 import { bandingKode, type AkunPerkiraan } from "@/lib/perkiraan";
 
-type BarisUang = { id: string; nomor: string; keterangan: string; jumlah: number; manual: boolean; akun: string };
+type BarisUang = { id: string; tanggal: string; nomor: string; keterangan: string; jumlah: number; manual: boolean; akun: string };
 type Keluar = { id: string; jenis: string; keterangan: string; jumlah: number; nomor_beli: string | null; akun: string };
 type Lembar = {
   tanggal: string;
@@ -37,6 +37,7 @@ function daftarUang(nilai: unknown): BarisUang[] {
     const item = row as Record<string, unknown>;
     return {
       id: String(item.id ?? ""),
+      tanggal: String(item.tanggal ?? ""),
       nomor: String(item.nomor ?? ""),
       keterangan: String(item.keterangan ?? ""),
       jumlah: angka(item.jumlah),
@@ -106,28 +107,25 @@ function teksTanggal(iso: string) {
   return hari && bulan && tahun ? `${hari}/${bulan}/${tahun}` : iso;
 }
 
-function catatanAwal() {
-  return "Saldo buku Kas kasir sebelum tanggal ini";
+function catatanAwal(satuHari: boolean) {
+  return satuHari ? "Saldo buku Kas kasir sebelum tanggal ini" : "Saldo buku Kas kasir sebelum tanggal Dari";
 }
 
 type MutasiKas = { tanggal: string; nomor: string; keterangan: string | null; debit: number; kredit: number };
 
-function bukuKas(baris: MutasiKas[], tanggal: string) {
+function bukuKas(baris: MutasiKas[], dari: string, sampai: string) {
   let awal = saldoAwalIpos["1-1110"] ?? 0;
   const masuk: BarisUang[] = [];
   const keluar: BarisUang[] = [];
   for (const item of baris) {
-    if (item.tanggal < tanggal) {
+    if (item.tanggal < dari) {
       awal += item.debit - item.kredit;
       continue;
     }
-    if (item.tanggal !== tanggal) continue;
-    if (item.debit > 0) {
-      masuk.push({ id: "", nomor: item.nomor, keterangan: item.keterangan ?? "", jumlah: item.debit, manual: false, akun: "" });
-    }
-    if (item.kredit > 0) {
-      keluar.push({ id: "", nomor: item.nomor, keterangan: item.keterangan ?? "", jumlah: item.kredit, manual: false, akun: "" });
-    }
+    if (item.tanggal > sampai) continue;
+    const dasar = { id: "", tanggal: item.tanggal, nomor: item.nomor, keterangan: item.keterangan ?? "", manual: false, akun: "" };
+    if (item.debit > 0) masuk.push({ ...dasar, jumlah: item.debit });
+    if (item.kredit > 0) keluar.push({ ...dasar, jumlah: item.kredit });
   }
   const masukTotal = masuk.reduce((s, item) => s + item.jumlah, 0);
   const keluarTotal = keluar.reduce((s, item) => s + item.jumlah, 0);
@@ -152,6 +150,7 @@ function Kartu({ label, nilai, catatan }: { label: string; nilai: string; catata
 }
 
 function BarisKas({
+  tanggal,
   nomor,
   keterangan,
   akun,
@@ -159,6 +158,7 @@ function BarisKas({
   onHapus,
   sibuk,
 }: {
+  tanggal?: string;
   nomor: string;
   keterangan: string;
   akun?: string;
@@ -168,6 +168,7 @@ function BarisKas({
 }) {
   return (
     <div className="flex items-center gap-3 border-b border-gray-100 py-2 text-sm">
+      {tanggal ? <span className="w-24 shrink-0 text-gray-500">{teksTanggal(tanggal)}</span> : null}
       <span className="w-28 shrink-0 text-gray-500">{nomor}</span>
       <span className="min-w-0 flex-1">{keterangan || "—"}{akun ? <span className="text-gray-500"> · {akun}</span> : null}</span>
       <span className="font-medium">{formatRp(jumlah)}</span>
@@ -242,7 +243,8 @@ function FormManual({
 
 export default function KasKasirPage() {
   const { user } = useAuth();
-  const [tanggal, setTanggal] = useState(todayIso());
+  const [dari, setDari] = useState(todayIso());
+  const [sampai, setSampai] = useState(todayIso());
   const [lembar, setLembar] = useState<Lembar | null>(null);
   const [awal, setAwal] = useState("");
   const [hitung, setHitung] = useState("");
@@ -271,11 +273,19 @@ export default function KasKasirPage() {
       .catch(() => setPerkiraan([]));
   }, []);
 
+  const rentangValid = Boolean(dari && sampai && dari <= sampai);
+  const satuHari = rentangValid && dari === sampai;
+
   useEffect(() => {
+    if (!satuHari) {
+      setLembar(null);
+      setMemuat(false);
+      return;
+    }
     let batal = false;
     setMemuat(true);
     setError("");
-    rpc("buka_kas_kasir", { tanggal })
+    rpc("buka_kas_kasir", { tanggal: dari })
       .then((data) => {
         if (batal) return;
         const hasil = bacaLembar(data);
@@ -293,7 +303,7 @@ export default function KasKasirPage() {
     return () => {
       batal = true;
     };
-  }, [tanggal, segar]);
+  }, [dari, satuHari, segar]);
 
   useEffect(() => {
     let batal = false;
@@ -309,20 +319,21 @@ export default function KasKasirPage() {
     };
   }, [segar]);
 
-  const buku = useMemo(() => (mutasi ? bukuKas(mutasi, tanggal) : null), [mutasi, tanggal]);
-  const masukBuku = useMemo(
-    () => (buku && lembar ? tempelHapus(buku.masuk, lembar.masuk) : []),
-    [buku, lembar],
-  );
+  const buku = useMemo(() => (mutasi && rentangValid ? bukuKas(mutasi, dari, sampai) : null), [mutasi, dari, sampai, rentangValid]);
+  const masukBuku = useMemo(() => {
+    if (!buku) return [];
+    return satuHari && lembar ? tempelHapus(buku.masuk, lembar.masuk) : buku.masuk;
+  }, [buku, lembar, satuHari]);
   const keluarBuku = useMemo(() => {
-    if (!buku || !lembar) return [];
+    if (!buku) return [];
+    if (!satuHari || !lembar) return buku.keluar;
     return buku.keluar.map((row) => {
       const cocok = lembar.pengeluaran.find((item) =>
         (item.jenis === "keluar" || item.jenis === "biaya") && item.jumlah === row.jumlah && row.keterangan.includes(item.keterangan),
       );
       return cocok ? { ...row, id: cocok.id, manual: true, akun: cocok.akun || row.akun } : row;
     });
-  }, [buku, lembar]);
+  }, [buku, lembar, satuHari]);
 
   useEffect(() => {
     if (!buku) return;
@@ -336,6 +347,8 @@ export default function KasKasirPage() {
   const harus = buku?.harus ?? lembar?.harus ?? 0;
   const selisih = lembar?.uang_hitung == null ? null : lembar.uang_hitung - harus;
   const catatanSelisih = selisih == null ? "Belum dihitung" : selisih === 0 ? "Pas" : selisih > 0 ? "Lebih" : "Kurang";
+  const tampil = Boolean(buku && !memuat && rentangValid && (!satuHari || lembar));
+  const teksPeriode = satuHari ? teksTanggal(dari) : `${teksTanggal(dari)} s.d. ${teksTanggal(sampai)}`;
 
   async function jalankan(kerja: () => Promise<void>) {
     if (user?.latihan) {
@@ -358,7 +371,7 @@ export default function KasKasirPage() {
   function simpanHitung() {
     void jalankan(async () => {
       await rpc("simpan_kas_harian", {
-        tanggal,
+        tanggal: dari,
         uang_awal: Number(awal || 0),
         uang_hitung: hitung,
         dicatat_oleh: user?.nama ?? "",
@@ -374,7 +387,7 @@ export default function KasKasirPage() {
     void jalankan(async () => {
       if (!kodeLawan) throw new Error(arah === "masuk" ? "Pilih akun kas atau pendapatan" : "Pilih akun kas, beban, atau biaya");
       await rpc("catat_mutasi_kas", {
-        tanggal,
+        tanggal: dari,
         arah,
         kode_lawan: kodeLawan,
         keterangan,
@@ -408,36 +421,50 @@ export default function KasKasirPage() {
           <div>
             <h1 className="text-2xl font-bold text-gray-800">Kas Kasir</h1>
             <p className="mt-1 max-w-2xl text-sm text-gray-500">
-              Satu lembar untuk laci toko. Penjualan dan pelunasan kasir masuk sendiri. Uang masuk lain memakai akun kas atau pendapatan. Uang keluar memakai akun kas, beban, atau biaya. Beli barang dicatat di menu Pembelian.
+              Satu lembar untuk laci toko. Penjualan dan pelunasan kasir masuk sendiri. Uang masuk lain memakai akun kas atau pendapatan. Uang keluar memakai akun kas, beban, atau biaya. Beli barang dicatat di menu Pembelian. Isi Dari dan Sampai untuk melihat riwayat beberapa hari.
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            <input
-              type="date"
-              value={tanggal}
-              onChange={(e) => setTanggal(e.target.value)}
-              className="rounded-lg border border-gray-300 px-3 py-2 text-sm"
-            />
-            <TombolCetak disabled={!lembar} />
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="text-sm text-gray-600">
+              Dari
+              <input
+                type="date"
+                value={dari}
+                onChange={(e) => setDari(e.target.value)}
+                className="mt-1 block rounded-lg border border-gray-300 px-3 py-2 text-sm"
+              />
+            </label>
+            <label className="text-sm text-gray-600">
+              Sampai
+              <input
+                type="date"
+                value={sampai}
+                onChange={(e) => setSampai(e.target.value)}
+                className="mt-1 block rounded-lg border border-gray-300 px-3 py-2 text-sm"
+              />
+            </label>
+            <TombolCetak disabled={!tampil} />
           </div>
         </div>
 
         {error ? <p className="mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p> : null}
         {pesan ? <p className="mb-4 rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-800">{pesan}</p> : null}
-        {!error && (memuat || !buku) ? <p className="text-sm text-gray-500">Memuat lembar kas...</p> : null}
+        {!rentangValid ? <p className="mb-4 text-sm text-red-700">Tanggal Dari harus sama atau lebih awal dari Sampai.</p> : null}
+        {rentangValid && !error && (memuat || !buku) ? <p className="text-sm text-gray-500">Memuat lembar kas...</p> : null}
 
-        {lembar && buku && !memuat && (
+        {tampil && buku && (
           <>
+            {!satuHari ? <p className="mb-4 text-sm text-gray-500">Riwayat {teksPeriode}. Hitungan fisik dan tambah uang tetap lewat satu hari: samakan tanggal Dari dan Sampai.</p> : null}
             <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              <Kartu label="Uang awal" nilai={formatRp(buku.awal)} catatan={catatanAwal()} />
+              <Kartu label="Uang awal" nilai={formatRp(buku.awal)} catatan={catatanAwal(satuHari)} />
               <Kartu label="Uang masuk" nilai={formatRp(buku.masukTotal)} />
               <Kartu label="Uang keluar" nilai={formatRp(buku.keluarTotal)} />
-              <Kartu label="Uang yang harus ada" nilai={formatRp(harus)} />
-              <Kartu label="Uang dihitung" nilai={lembar.uang_hitung == null ? "—" : formatRp(lembar.uang_hitung)} />
-              <Kartu label="Selisih" nilai={selisih == null ? "—" : formatRp(Math.abs(selisih))} catatan={catatanSelisih} />
+              <Kartu label="Uang yang harus ada" nilai={formatRp(harus)} catatan={satuHari ? undefined : "Saldo buku pada akhir rentang"} />
+              {satuHari && lembar ? <Kartu label="Uang dihitung" nilai={lembar.uang_hitung == null ? "—" : formatRp(lembar.uang_hitung)} /> : null}
+              {satuHari && lembar ? <Kartu label="Selisih" nilai={selisih == null ? "—" : formatRp(Math.abs(selisih))} catatan={catatanSelisih} /> : null}
             </div>
 
-            <section className="mb-6 rounded-xl border border-gray-200 bg-white p-4">
+            {satuHari && lembar ? <section className="mb-6 rounded-xl border border-gray-200 bg-white p-4">
               <h2 className="mb-3 font-semibold text-gray-800">Hitungan</h2>
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="text-sm text-gray-600">
@@ -467,14 +494,15 @@ export default function KasKasirPage() {
               >
                 Simpan hitungan
               </button>
-            </section>
+            </section> : null}
 
             <section className="mb-6 rounded-xl border border-gray-200 bg-white p-4">
               <h2 className="mb-1 font-semibold text-gray-800">Uang masuk</h2>
               <p className="mb-2 text-sm text-gray-500">Penjualan dan pelunasan kasir muncul sendiri. Uang lain yang masuk ke laci memakai akun kas atau pendapatan dari Akun Perkiraan.</p>
-              {masukBuku.length === 0 ? <p className="text-sm text-gray-500">Belum ada uang masuk ke kasir pada tanggal ini.</p> : masukBuku.map((row, i) => (
+              {masukBuku.length === 0 ? <p className="text-sm text-gray-500">{satuHari ? "Belum ada uang masuk ke kasir pada tanggal ini." : "Belum ada uang masuk pada rentang ini."}</p> : masukBuku.map((row, i) => (
                 <BarisKas
-                  key={`${row.nomor}-${row.id}-${i}`}
+                  key={`${row.tanggal}-${row.nomor}-${row.id}-${i}`}
+                  tanggal={satuHari ? undefined : row.tanggal}
                   nomor={row.nomor}
                   keterangan={row.keterangan}
                   akun={row.manual ? row.akun : ""}
@@ -483,7 +511,7 @@ export default function KasKasirPage() {
                   onHapus={row.manual && row.id ? () => hapus(row.id) : undefined}
                 />
               ))}
-              <FormManual
+              {satuHari ? <FormManual
                 grup={[{ label: "Kas", akun: kasLawan }, { label: "Pendapatan", akun: pendapatan }]}
                 kode={kodeMasuk}
                 onKode={setKodeMasuk}
@@ -495,17 +523,18 @@ export default function KasKasirPage() {
                 sibuk={sibuk}
                 tombol="Tambah masuk"
                 kosong="Belum ada akun kas atau pendapatan. Tambah dulu di menu Akun Perkiraan."
-              />
+              /> : null}
             </section>
 
             <section className="mb-6 rounded-xl border border-gray-200 bg-white p-4">
               <h2 className="mb-1 font-semibold text-gray-800">Uang keluar</h2>
               <p className="mb-2 text-sm text-gray-500">Retur tunai muncul sendiri. Lawan akun mengikuti Akun Perkiraan: kas, beban, atau biaya. Beli barang dicatat di menu Pembelian.</p>
               {keluarBuku.length === 0 ? (
-                <p className="text-sm text-gray-500">Belum ada uang keluar.</p>
+                <p className="text-sm text-gray-500">{satuHari ? "Belum ada uang keluar." : "Belum ada uang keluar pada rentang ini."}</p>
               ) : keluarBuku.map((row, i) => (
                 <BarisKas
-                  key={`${row.nomor}-${row.id}-${i}`}
+                  key={`${row.tanggal}-${row.nomor}-${row.id}-${i}`}
+                  tanggal={satuHari ? undefined : row.tanggal}
                   nomor={row.nomor}
                   keterangan={row.keterangan}
                   akun={row.manual ? row.akun : ""}
@@ -514,7 +543,7 @@ export default function KasKasirPage() {
                   onHapus={row.manual && row.id ? () => hapus(row.id) : undefined}
                 />
               ))}
-              <FormManual
+              {satuHari ? <FormManual
                 grup={[{ label: "Kas", akun: kasLawan }, { label: "Beban", akun: beban }, { label: "Biaya", akun: biaya }]}
                 kode={kodeKeluar}
                 onKode={setKodeKeluar}
@@ -526,20 +555,20 @@ export default function KasKasirPage() {
                 sibuk={sibuk}
                 tombol="Tambah keluar"
                 kosong="Belum ada akun kas, beban, atau biaya. Tambah dulu di menu Akun Perkiraan."
-              />
+              /> : null}
             </section>
           </>
         )}
       </div>
 
-      {lembar && buku && (
+      {tampil && buku && (
         <article className="rekap-cetak text-gray-900">
           <style>{`@media print { @page { size: A4; margin: 12mm; } }`}</style>
           <header className="mb-4 border-b border-gray-400 pb-3">
             <p className="text-sm font-semibold">Toko Bekon</p>
             <h1 className="text-xl font-bold">Pertanggungjawaban Kas Kasir</h1>
-            <p className="mt-1 text-sm">Tanggal: {teksTanggal(lembar.tanggal)}</p>
-            <p className="text-sm">Dihitung oleh: {lembar.dicatat_oleh || user?.nama || "—"}</p>
+            <p className="mt-1 text-sm">{satuHari ? "Tanggal" : "Periode"}: {teksPeriode}</p>
+            {satuHari && lembar ? <p className="text-sm">Dihitung oleh: {lembar.dicatat_oleh || user?.nama || "—"}</p> : null}
           </header>
           <table className="w-full border-collapse text-sm">
             <tbody>
@@ -547,20 +576,20 @@ export default function KasKasirPage() {
               <tr className="border-b border-gray-200"><td className="py-1">Uang masuk</td><td className="py-1 text-right">{formatRp(buku.masukTotal)}</td></tr>
               {masukBuku.map((row, i) => (
                 <tr key={`m-${i}`} className="border-b border-gray-100">
-                  <td className="py-1 pl-4">{row.nomor} {row.keterangan}{row.manual && row.akun ? ` · ${row.akun}` : ""}</td>
+                  <td className="py-1 pl-4">{satuHari ? "" : `${teksTanggal(row.tanggal)} `}{row.nomor} {row.keterangan}{row.manual && row.akun ? ` · ${row.akun}` : ""}</td>
                   <td className="py-1 text-right">{formatRp(row.jumlah)}</td>
                 </tr>
               ))}
               <tr className="border-b border-gray-200"><td className="py-1">Uang keluar</td><td className="py-1 text-right">{formatRp(buku.keluarTotal)}</td></tr>
               {keluarBuku.map((row, i) => (
                 <tr key={`k-${i}`} className="border-b border-gray-100">
-                  <td className="py-1 pl-4">{row.nomor} {row.keterangan}{row.manual && row.akun ? ` · ${row.akun}` : ""}</td>
+                  <td className="py-1 pl-4">{satuHari ? "" : `${teksTanggal(row.tanggal)} `}{row.nomor} {row.keterangan}{row.manual && row.akun ? ` · ${row.akun}` : ""}</td>
                   <td className="py-1 text-right">{formatRp(row.jumlah)}</td>
                 </tr>
               ))}
               <tr className="border-y border-gray-400 font-semibold"><td className="py-2">Uang yang harus ada</td><td className="py-2 text-right">{formatRp(harus)}</td></tr>
-              <tr><td className="py-1">Uang dihitung</td><td className="py-1 text-right">{lembar.uang_hitung == null ? "—" : formatRp(lembar.uang_hitung)}</td></tr>
-              <tr className="font-semibold"><td className="py-1">Selisih ({catatanSelisih})</td><td className="py-1 text-right">{selisih == null ? "—" : formatRp(Math.abs(selisih))}</td></tr>
+              {satuHari && lembar ? <tr><td className="py-1">Uang dihitung</td><td className="py-1 text-right">{lembar.uang_hitung == null ? "—" : formatRp(lembar.uang_hitung)}</td></tr> : null}
+              {satuHari && lembar ? <tr className="font-semibold"><td className="py-1">Selisih ({catatanSelisih})</td><td className="py-1 text-right">{selisih == null ? "—" : formatRp(Math.abs(selisih))}</td></tr> : null}
             </tbody>
           </table>
         </article>
