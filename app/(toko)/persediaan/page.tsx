@@ -6,7 +6,6 @@ import { db, rpc, semua } from "@/lib/api";
 import { muatSusulanBuku, nilaiStokAwal, persediaanBuku } from "@/lib/akuntansi";
 import { bolehLihatHargaBeli, useAuth } from "@/lib/auth";
 import { formatRp, pesanError, todayIso } from "@/lib/format";
-import { muatJejakBarang, tandaBarang, type JejakBarang } from "@/lib/tanda-barang";
 
 type Kemasan = { satuan: string; konversi: number | null; harga_jual: number | null };
 
@@ -177,8 +176,6 @@ export default function PersediaanPage() {
   const [susulan, setSusulan] = useState(0);
   const [nota, setNota] = useState<Nota[]>([]);
   const [cari, setCari] = useState("");
-  const [jejak, setJejak] = useState<JejakBarang | null>(null);
-  const [jejakGagal, setJejakGagal] = useState(false);
   const [memuat, setMemuat] = useState(true);
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
@@ -270,24 +267,19 @@ export default function PersediaanPage() {
       setMemuat(false);
       setError(err instanceof Error ? err.message : "Gagal memuat persediaan");
     });
-    muatJejakBarang().then(setJejak).catch(() => setJejakGagal(true));
   }, []);
 
   const tampil = useMemo(() => {
     const kata = cari.trim().toLowerCase();
     return barang.filter((item) => {
       if (item.aktif === false) return false;
-      if (!jejakGagal) {
-        const tanda = tandaBarang(item, jejak);
-        if (tanda.referensi || tanda.belumKeluar) return false;
-      }
       if (!kata) return true;
       const satuan = daftarSatuan(item).map((unit) => unit.satuan).join(" ");
       return item.nama.toLowerCase().includes(kata)
         || (item.kode_sku ?? "").toLowerCase().includes(kata)
         || satuan.toLowerCase().includes(kata);
     });
-  }, [barang, cari, jejak, jejakGagal]);
+  }, [barang, cari]);
 
   const hidup = barang.filter((item) => item.aktif !== false);
   const nilaiStok = hidup.reduce((s, item) => s + Number(item.stok) * Number(item.harga_beli), 0);
@@ -780,7 +772,7 @@ export default function PersediaanPage() {
         placeholder="Cari stok: nama atau SKU"
         className="mb-2 w-full max-w-sm rounded-lg border border-gray-300 px-3 py-2 text-sm"
       />
-      {memuat || (jejak == null && !jejakGagal) ? (
+      {memuat ? (
         <p className="text-sm text-gray-500">Memuat...</p>
       ) : (
         <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white">
@@ -877,7 +869,7 @@ export default function PersediaanPage() {
           </table>
         </div>
       )}
-      {!memuat && (jejak != null || jejakGagal) && tampil.length > 200 && (
+      {!memuat && tampil.length > 200 && (
         <p className="mt-2 text-sm text-gray-500">Menampilkan 200 dari {tampil.length} barang. Persempit pencarian untuk melihat yang lain. Nilai di atas tetap menghitung semua stok.</p>
       )}
 
