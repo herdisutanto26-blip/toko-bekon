@@ -15,6 +15,8 @@ type Barang = {
   id: string;
   nama: string;
   kode_sku: string | null;
+  merek: string | null;
+  spek: string | null;
   stok: number;
   harga_beli: number;
   harga_jual: number;
@@ -91,6 +93,16 @@ function namaSatuan(rel: Barang["satuan"]) {
 
 function daftarKemasan(rel: Barang["kemasan"]) {
   return Array.isArray(rel) ? rel : rel ? [rel] : [];
+}
+
+function cocokCari(item: Barang, kata: string) {
+  if (!kata) return true;
+  const satuan = daftarSatuan(item).map((unit) => unit.satuan).join(" ");
+  return item.nama.toLowerCase().includes(kata)
+    || (item.kode_sku ?? "").toLowerCase().includes(kata)
+    || (item.merek ?? "").toLowerCase().includes(kata)
+    || (item.spek ?? "").toLowerCase().includes(kata)
+    || satuan.toLowerCase().includes(kata);
 }
 
 function daftarSatuan(item: Barang): SatuanPilihan[] {
@@ -208,7 +220,7 @@ export default function PersediaanPage() {
     const produk = await semua<Barang>((dari, sampai) =>
       db()
         .from("produk")
-        .select("id,nama,kode_sku,stok,harga_beli,harga_jual,satuan(nama),kemasan:produk_kemasan(satuan,konversi,harga_jual)")
+        .select("id,nama,kode_sku,merek,spek,stok,harga_beli,harga_jual,satuan(nama),kemasan:produk_kemasan(satuan,konversi,harga_jual)")
         .eq("aktif", true)
         .order("nama")
         .range(dari, sampai)
@@ -273,11 +285,7 @@ export default function PersediaanPage() {
     const kata = cari.trim().toLowerCase();
     return barang.filter((item) => {
       if (item.aktif === false) return false;
-      if (!kata) return true;
-      const satuan = daftarSatuan(item).map((unit) => unit.satuan).join(" ");
-      return item.nama.toLowerCase().includes(kata)
-        || (item.kode_sku ?? "").toLowerCase().includes(kata)
-        || satuan.toLowerCase().includes(kata);
+      return cocokCari(item, kata);
     });
   }, [barang, cari]);
 
@@ -666,13 +674,7 @@ export default function PersediaanPage() {
               const units = item ? daftarSatuan(item) : [];
               const saran = row.cari.trim().length < 2
                 ? []
-                : barang.filter((produk) => {
-                  const kata = row.cari.trim().toLowerCase();
-                  const satuan = daftarSatuan(produk).map((unit) => unit.satuan).join(" ");
-                  return produk.nama.toLowerCase().includes(kata)
-                    || (produk.kode_sku ?? "").toLowerCase().includes(kata)
-                    || satuan.toLowerCase().includes(kata);
-                }).slice(0, 8);
+                : barang.filter((produk) => cocokCari(produk, row.cari.trim().toLowerCase())).slice(0, 8);
               const opsi = saran.flatMap((produk) => {
                 const pilihanUnit = daftarSatuan(produk);
                 const daftar = pilihanUnit.length > 0 ? pilihanUnit : [{ satuan: "", konversi: 1 }];
@@ -769,7 +771,7 @@ export default function PersediaanPage() {
       <input
         value={cari}
         onChange={(e) => setCari(e.target.value)}
-        placeholder="Cari stok: nama atau SKU"
+        placeholder="Cari stok: nama, SKU, atau merek"
         className="mb-2 w-full max-w-sm rounded-lg border border-gray-300 px-3 py-2 text-sm"
       />
       {memuat ? (
