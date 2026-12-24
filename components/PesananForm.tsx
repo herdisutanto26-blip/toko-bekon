@@ -506,7 +506,7 @@ export default function PesananForm({
   pesananId?: string;
   beli?: boolean;
   onBatal: () => void;
-  onTersimpan: (hasil: { nomor: string; penjualanId?: string; pembelianId?: string; persetujuan?: Persetujuan; dihapus?: boolean; mintaStok?: boolean; tetapBuka?: boolean; masukDiajukan?: boolean }) => void;
+  onTersimpan: (hasil: { nomor: string; penjualanId?: string; pembelianId?: string; persetujuan?: Persetujuan; dihapus?: boolean; mintaStok?: boolean; tetapBuka?: boolean; masukDiajukan?: boolean; mintaKembali?: boolean; batalMintaKembali?: boolean; tolakMintaKembali?: boolean }) => void;
 }) {
   const { user } = useAuth();
   const [produk, setProduk] = useState<ProdukRingkas[]>([]);
@@ -553,7 +553,12 @@ export default function PesananForm({
   const [info, setInfo] = useState("");
   const [ketStok, setKetStok] = useState<Record<string, string>>({});
   const [alasanKembali, setAlasanKembali] = useState("");
+  const [kembaliStatus, setKembaliStatus] = useState<"belum" | "diajukan">("belum");
+  const [alasanMintaKembali, setAlasanMintaKembali] = useState("");
+  const [dimintaKembaliOleh, setDimintaKembaliOleh] = useState("");
+  const [alasanTolakKembali, setAlasanTolakKembali] = useState("");
   const [mintaAlasanKembali, setMintaAlasanKembali] = useState(false);
+  const [jenisAlasanKembali, setJenisAlasanKembali] = useState<"kembalikan" | "minta" | "tolak">("kembalikan");
   const [teksAlasanKembali, setTeksAlasanKembali] = useState("");
   const [errorAlasanKembali, setErrorAlasanKembali] = useState("");
   const [frekuensi, setFrekuensi] = useState<Record<string, FrekuensiKeluar>>({});
@@ -610,7 +615,8 @@ export default function PesananForm({
     if (!pesananId) return;
     let batal = false;
     setSiap(false);
-    const kolomBeli = "nomor_pb,tanggal,supplier_id,catatan,persetujuan,diajukan_oleh,disetujui_oleh,cara_bayar,jatuh_tempo,akun_kas,bayar_status,masuk_status,diajukan_masuk_oleh,alasan_kembali,pesanan_pembelian_item(produk_id,qty,satuan,konversi,harga_satuan,stok_program,stok_fisik)";
+    const kolomBeli = "nomor_pb,tanggal,supplier_id,catatan,persetujuan,diajukan_oleh,disetujui_oleh,cara_bayar,jatuh_tempo,akun_kas,bayar_status,masuk_status,diajukan_masuk_oleh,alasan_kembali,kembali_status,alasan_minta_kembali,diminta_kembali_oleh,alasan_tolak_kembali,pesanan_pembelian_item(produk_id,qty,satuan,konversi,harga_satuan,stok_program,stok_fisik)";
+    const kolomBeliTanpaKembali = "nomor_pb,tanggal,supplier_id,catatan,persetujuan,diajukan_oleh,disetujui_oleh,cara_bayar,jatuh_tempo,akun_kas,bayar_status,masuk_status,diajukan_masuk_oleh,alasan_kembali,pesanan_pembelian_item(produk_id,qty,satuan,konversi,harga_satuan,stok_program,stok_fisik)";
     const kolomBeliTanpaMasuk = "nomor_pb,tanggal,supplier_id,catatan,persetujuan,diajukan_oleh,disetujui_oleh,cara_bayar,jatuh_tempo,akun_kas,bayar_status,alasan_kembali,pesanan_pembelian_item(produk_id,qty,satuan,konversi,harga_satuan,stok_program,stok_fisik)";
     const kolomBeliTanpaAlasan = "nomor_pb,tanggal,supplier_id,catatan,persetujuan,diajukan_oleh,disetujui_oleh,cara_bayar,jatuh_tempo,akun_kas,bayar_status,pesanan_pembelian_item(produk_id,qty,satuan,konversi,harga_satuan,stok_program,stok_fisik)";
     const kolomBeliLama = "nomor_pb,tanggal,supplier_id,catatan,persetujuan,diajukan_oleh,disetujui_oleh,pesanan_pembelian_item(produk_id,qty,satuan,konversi,harga_satuan,stok_program,stok_fisik)";
@@ -621,6 +627,9 @@ export default function PesananForm({
         .select(beli ? kolomBeli : kolomJual)
         .eq("id", pesananId)
         .maybeSingle();
+      if (beli && hasil.error && /kembali_status|alasan_minta_kembali|diminta_kembali_oleh|alasan_tolak_kembali/i.test(hasil.error.message)) {
+        hasil = await db().from("pesanan_pembelian").select(kolomBeliTanpaKembali).eq("id", pesananId).maybeSingle();
+      }
       if (beli && hasil.error && /masuk_status|diajukan_masuk_oleh/i.test(hasil.error.message)) {
         hasil = await db().from("pesanan_pembelian").select(kolomBeliTanpaMasuk).eq("id", pesananId).maybeSingle();
       }
@@ -654,6 +663,10 @@ export default function PesananForm({
         bayar_status?: BayarStatus | null;
         masuk_status?: "belum" | "diajukan" | null;
         alasan_kembali?: string | null;
+        kembali_status?: "belum" | "diajukan" | null;
+        alasan_minta_kembali?: string | null;
+        diminta_kembali_oleh?: string | null;
+        alasan_tolak_kembali?: string | null;
         pesanan_penjualan_item?: { produk_id: string; qty: number; satuan: string | null; konversi: number | null; harga_satuan: number }[];
         pesanan_pembelian_item?: { produk_id: string; qty: number; satuan: string | null; konversi: number | null; harga_satuan: number; stok_program?: number | null; stok_fisik?: number | null }[];
       };
@@ -673,6 +686,10 @@ export default function PesananForm({
         setBayarStatus(row.bayar_status === "diajukan" || row.bayar_status === "lunas" ? row.bayar_status : "belum");
         setMasukStatus(row.masuk_status === "diajukan" ? "diajukan" : "belum");
         setAlasanKembali((row.alasan_kembali ?? "").trim());
+        setKembaliStatus(row.kembali_status === "diajukan" ? "diajukan" : "belum");
+        setAlasanMintaKembali((row.alasan_minta_kembali ?? "").trim());
+        setDimintaKembaliOleh((row.diminta_kembali_oleh ?? "").trim());
+        setAlasanTolakKembali((row.alasan_tolak_kembali ?? "").trim());
       }
         setBaris(item.length > 0 ? item.map((barisItem, i) => ({
           key: `awal-${i}`,
@@ -1212,6 +1229,10 @@ export default function PesananForm({
     }
     if (beli && lanjut && masukStatus === "diajukan") {
       setError("Pesanan ini sudah menunggu persetujuan masuk pembelian.");
+      return;
+    }
+    if (beli && lanjut && kembaliStatus === "diajukan") {
+      setError("Ada permintaan dikembalikan. Tunggu ACC kepala toko dulu.");
       return;
     }
     if (beli && lanjut && syaratMasuk) {
@@ -1782,6 +1803,10 @@ export default function PesananForm({
 
   async function setujuiMasuk() {
     if (!idLokal) return;
+    if (kembaliStatus === "diajukan") {
+      setError("Ada permintaan dikembalikan. ACC atau tolak permintaan itu dulu.");
+      return;
+    }
     if (!window.confirm(`Setujui ${nomor || "pesanan ini"} masuk pembelian? Nota tercatat otomatis, tanpa membuka pesanan lagi.`)) return;
     setSaving(true);
     setError("");
@@ -1802,6 +1827,10 @@ export default function PesananForm({
 
   async function setujui() {
     if (!idLokal) return;
+    if (kembaliStatus === "diajukan") {
+      setError("Ada permintaan dikembalikan. ACC atau tolak permintaan itu dulu.");
+      return;
+    }
     if (!window.confirm(`Setujui ${nomor || "pesanan ini"}? Setelah disetujui, pesanan bisa dicetak.`)) return;
     setSaving(true);
     setError("");
@@ -1815,6 +1844,21 @@ export default function PesananForm({
   }
 
   function bukaKembalikan() {
+    setJenisAlasanKembali("kembalikan");
+    setTeksAlasanKembali("");
+    setErrorAlasanKembali("");
+    setMintaAlasanKembali(true);
+  }
+
+  function bukaMintaKembali() {
+    setJenisAlasanKembali("minta");
+    setTeksAlasanKembali("");
+    setErrorAlasanKembali("");
+    setMintaAlasanKembali(true);
+  }
+
+  function bukaTolakMintaKembali() {
+    setJenisAlasanKembali("tolak");
     setTeksAlasanKembali("");
     setErrorAlasanKembali("");
     setMintaAlasanKembali(true);
@@ -1824,24 +1868,88 @@ export default function PesananForm({
     if (!idLokal) return;
     const alasan = teksAlasanKembali.trim();
     if (!alasan) {
-      setErrorAlasanKembali("Alasan penolakan wajib diisi");
+      setErrorAlasanKembali(jenisAlasanKembali === "minta" ? "Alasan minta dikembalikan wajib diisi" : "Alasan penolakan wajib diisi");
       return;
     }
     setSaving(true);
     setError("");
     setErrorAlasanKembali("");
     try {
+      if (jenisAlasanKembali === "minta") {
+        await rpc("minta_kembali_pesanan_pembelian", { id: idLokal, alasan, diminta_oleh: user?.nama ?? "" });
+        setMintaAlasanKembali(false);
+        setKembaliStatus("diajukan");
+        setAlasanMintaKembali(alasan);
+        setDimintaKembaliOleh(user?.nama ?? "");
+        setAlasanTolakKembali("");
+        setSaving(false);
+        window.dispatchEvent(new Event("toko-segarkan-pesanan"));
+        onTersimpan({ nomor: nomor || "Pesanan", tetapBuka: true, mintaKembali: true });
+        setInfo("Permintaan dikembalikan sudah dikirim. Pesanan kembali ke pengisian setelah kepala toko ACC.");
+        return;
+      }
+      if (jenisAlasanKembali === "tolak") {
+        await rpc("tolak_minta_kembali_pesanan_pembelian", { id: idLokal, peran: user?.peran ?? "", alasan });
+        setMintaAlasanKembali(false);
+        setKembaliStatus("belum");
+        setAlasanMintaKembali("");
+        setDimintaKembaliOleh("");
+        setAlasanTolakKembali(alasan);
+        setSaving(false);
+        window.dispatchEvent(new Event("toko-segarkan-pesanan"));
+        onTersimpan({ nomor: nomor || "Pesanan", tetapBuka: true, tolakMintaKembali: true });
+        setInfo("Permintaan dikembalikan ditolak. Pesanan tetap di tahap sekarang.");
+        return;
+      }
       await rpc("kembalikan_pesanan_pembelian", { id: idLokal, peran: user?.peran ?? "", alasan });
       setMintaAlasanKembali(false);
       onTersimpan({ nomor: nomor || "Pesanan", persetujuan: "belum" });
     } catch (err) {
       const pesan = err instanceof Error ? err.message : "Gagal mengembalikan";
-      if (/alasan_kembali|Alasan penolakan/i.test(pesan)) {
+      if (/alasan_kembali|Alasan penolakan|Alasan minta dikembalikan/i.test(pesan)) {
         setErrorAlasanKembali(pesanError(pesan));
       } else {
         setError(pesanError(pesan));
         setMintaAlasanKembali(false);
       }
+      setSaving(false);
+    }
+  }
+
+  async function accMintaKembali() {
+    if (!idLokal) return;
+    if (!window.confirm(`ACC permintaan ${nomor || "pesanan ini"}? Pesanan kembali ke pengisian.`)) return;
+    setSaving(true);
+    setError("");
+    try {
+      await rpc("setujui_minta_kembali_pesanan_pembelian", {
+        id: idLokal,
+        peran: user?.peran ?? "",
+        alasan: alasanMintaKembali,
+      });
+      onTersimpan({ nomor: nomor || "Pesanan", persetujuan: "belum" });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Gagal ACC permintaan kembali");
+      setSaving(false);
+    }
+  }
+
+  async function batalMintaKembali() {
+    if (!idLokal) return;
+    if (!window.confirm("Batalkan permintaan dikembalikan?")) return;
+    setSaving(true);
+    setError("");
+    try {
+      await rpc("batal_minta_kembali_pesanan_pembelian", { id: idLokal });
+      setKembaliStatus("belum");
+      setAlasanMintaKembali("");
+      setDimintaKembaliOleh("");
+      setSaving(false);
+      window.dispatchEvent(new Event("toko-segarkan-pesanan"));
+      onTersimpan({ nomor: nomor || "Pesanan", tetapBuka: true, batalMintaKembali: true });
+      setInfo("Permintaan dikembalikan dibatalkan.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Gagal membatalkan permintaan");
       setSaving(false);
     }
   }
@@ -1932,19 +2040,32 @@ export default function PesananForm({
             : "Pilih metode bayar, samakan stok fisik, lampirkan foto tiap baris, lalu ajukan ke kepala toko. Jika barang tidak sesuai: ubah nama/qty/harga, hapus yang tidak dikirim, atau + Baris untuk barang baru.")}
           {persetujuan === "diajukan" && (kepala
             ? `Pengajuan menunggu persetujuan${diajukanOleh ? ` dari ${diajukanOleh}` : ""}. Foto bukti ada di tiap baris, klik untuk melihat. Anda bisa mengubah isian, menyetujui, atau menghapus dengan PIN.`
-            : "Menunggu persetujuan kepala toko. Foto bukti ada di tiap baris. Cetak belum bisa dipakai.")}
+            : "Menunggu persetujuan kepala toko. Foto bukti ada di tiap baris. Cetak belum bisa dipakai. Jika isian perlu diubah, klik Minta dikembalikan.")}
           {persetujuan === "disetujui" && masukStatus === "diajukan" && "Menunggu persetujuan kepala toko untuk masuk pembelian. Setelah disetujui dari menu keputusan, nota tercatat otomatis."}
           {persetujuan === "disetujui" && masukStatus !== "diajukan" && bayarDulu && "Disetujui. Lengkapi nota, bukti bayar, dan foto penerimaan, lalu klik Masuk pembelian. Kepala toko menyetujui dari menu keputusan, dan nota langsung lunas."}
           {persetujuan === "disetujui" && masukStatus !== "diajukan" && cara === "tempo" && "Disetujui sebagai hutang. Lengkapi nota dan foto penerimaan, lalu klik Masuk pembelian. Kepala toko menyetujui dari menu keputusan, dan nota hutang tercatat otomatis."}
           {persetujuan === "disetujui" && masukStatus !== "diajukan" && !cara && "Disetujui. Cetak tanpa harga untuk supplier. Metode bayar belum dipilih, jadi masuk pembelian tetap seperti sebelumnya."}
-          {persetujuan === "disetujui" && masukStatus !== "diajukan" && (kepala
+          {persetujuan === "disetujui" && masukStatus !== "diajukan" && kembaliStatus !== "diajukan" && (kepala
             ? " Untuk revisi nama/qty/harga atau barang tidak dikirim, kembalikan ke pengisian."
-            : " Untuk revisi barang yang tidak sesuai, minta kepala toko kembalikan ke pengisian.")}
+            : " Untuk revisi barang yang tidak sesuai, klik Minta dikembalikan. Setelah kepala toko ACC, pesanan kembali ke pengisian.")}
         </p>
       )}
       {beli && persetujuan === "belum" && alasanKembali && (
         <p className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">
           <span className="font-medium">Dikembalikan ke pengisian.</span> Alasan: {alasanKembali}
+        </p>
+      )}
+      {beli && kembaliStatus === "diajukan" && (
+        <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-950">
+          <span className="font-medium">Menunggu ACC dikembalikan.</span>
+          {dimintaKembaliOleh ? ` Diminta ${dimintaKembaliOleh}.` : ""}
+          {alasanMintaKembali ? ` Alasan: ${alasanMintaKembali}` : ""}
+          {kepala ? " ACC supaya pesanan kembali ke pengisian." : " Pesanan kembali ke pengisian setelah kepala toko ACC."}
+        </p>
+      )}
+      {beli && kembaliStatus !== "diajukan" && alasanTolakKembali && (persetujuan === "diajukan" || persetujuan === "disetujui") && (
+        <p className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">
+          <span className="font-medium">Permintaan dikembalikan ditolak.</span> Alasan: {alasanTolakKembali}
         </p>
       )}
       {error && <p className="text-sm text-red-600 bg-red-50 rounded-lg px-3 py-2 mb-3">{error}</p>}
@@ -2490,6 +2611,26 @@ export default function PesananForm({
               Kembalikan ke pengisian
             </button>
           )}
+          {beli && (persetujuan === "diajukan" || persetujuan === "disetujui") && !kepala && kembaliStatus !== "diajukan" && (
+            <button type="button" onClick={bukaMintaKembali} disabled={saving || user?.latihan || mintaAlasanKembali} className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 disabled:opacity-50">
+              Minta dikembalikan
+            </button>
+          )}
+          {beli && kembaliStatus === "diajukan" && !kepala && (
+            <button type="button" onClick={() => { void batalMintaKembali(); }} disabled={saving || user?.latihan} className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 disabled:opacity-50">
+              Batalkan permintaan
+            </button>
+          )}
+          {beli && kembaliStatus === "diajukan" && kepala && (
+            <>
+              <button type="button" onClick={bukaTolakMintaKembali} disabled={saving || user?.latihan || mintaAlasanKembali} className="rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-700 disabled:opacity-50">
+                Tolak permintaan
+              </button>
+              <button type="button" onClick={() => { void accMintaKembali(); }} disabled={saving || user?.latihan} className="rounded-lg bg-orange-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">
+                {saving ? "Memproses..." : "ACC dikembalikan"}
+              </button>
+            </>
+          )}
           {!terkunci && (
             <button type="button" onClick={() => simpan(false)} disabled={saving || user?.latihan} className="rounded-lg border border-orange-600 px-3 py-2 text-sm font-medium text-orange-700 disabled:opacity-50">
               {saving ? "Menyimpan..." : "Simpan"}
@@ -2510,17 +2651,17 @@ export default function PesananForm({
               Ajukan ke kepala toko
             </button>
           )}
-          {beli && persetujuan === "diajukan" && kepala && (
+          {beli && persetujuan === "diajukan" && kepala && kembaliStatus !== "diajukan" && (
             <button type="button" onClick={setujui} disabled={saving || user?.latihan} className="rounded-lg bg-orange-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">
               Setujui
             </button>
           )}
-          {beli && persetujuan === "disetujui" && masukStatus === "diajukan" && kepala && (
+          {beli && persetujuan === "disetujui" && masukStatus === "diajukan" && kepala && kembaliStatus !== "diajukan" && (
             <button type="button" onClick={() => { void setujuiMasuk(); }} disabled={saving || user?.latihan} className="rounded-lg bg-orange-600 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">
               Setujui masuk pembelian
             </button>
           )}
-          {(!beli || (persetujuan === "disetujui" && masukStatus !== "diajukan")) && (
+          {(!beli || (persetujuan === "disetujui" && masukStatus !== "diajukan" && kembaliStatus !== "diajukan")) && (
             <button
               type="button"
               onClick={() => simpan(true)}
@@ -2538,9 +2679,15 @@ export default function PesananForm({
           <div className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-xl">
             <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
               <div>
-                <h3 className="font-semibold text-gray-900">Kembalikan ke pengisian</h3>
+                <h3 className="font-semibold text-gray-900">
+                  {jenisAlasanKembali === "minta" ? "Minta dikembalikan" : jenisAlasanKembali === "tolak" ? "Tolak permintaan kembali" : "Kembalikan ke pengisian"}
+                </h3>
                 <p className="mt-1 text-xs text-gray-500">
-                  {persetujuan === "disetujui"
+                  {jenisAlasanKembali === "minta"
+                    ? "Isi alasan revisi. Pesanan kembali ke pengisian setelah kepala toko ACC."
+                    : jenisAlasanKembali === "tolak"
+                      ? "Isi alasan supaya pengisi tahu permintaan kembalinya ditolak."
+                      : persetujuan === "disetujui"
                     ? bayarStatus !== "belum"
                       ? "Persetujuan dan pengajuan bayar dibatalkan. Isi alasan supaya pengisi tahu yang harus direvisi."
                       : "Persetujuan dibatalkan. Isi alasan supaya pengisi tahu yang harus direvisi."
@@ -2552,7 +2699,7 @@ export default function PesananForm({
             <div className="space-y-3 px-5 py-5">
               {errorAlasanKembali && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">{errorAlasanKembali}</p>}
               <label className="block text-sm text-gray-600">
-                Alasan penolakan <span className="text-red-600">*</span>
+                {jenisAlasanKembali === "minta" ? "Alasan minta dikembalikan" : "Alasan penolakan"} <span className="text-red-600">*</span>
                 <textarea
                   value={teksAlasanKembali}
                   onChange={(e) => setTeksAlasanKembali(e.target.value)}
@@ -2573,7 +2720,9 @@ export default function PesananForm({
                 disabled={saving || user?.latihan || !teksAlasanKembali.trim()}
                 className="rounded-lg bg-orange-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
               >
-                {saving ? "Mengembalikan..." : "Kembalikan"}
+                {saving
+                  ? jenisAlasanKembali === "minta" ? "Mengirim..." : jenisAlasanKembali === "tolak" ? "Menolak..." : "Mengembalikan..."
+                  : jenisAlasanKembali === "minta" ? "Kirim permintaan" : jenisAlasanKembali === "tolak" ? "Tolak permintaan" : "Kembalikan"}
               </button>
             </div>
           </div>

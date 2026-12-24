@@ -18,6 +18,8 @@ type Pb = {
   bayar_status?: "belum" | "diajukan" | "lunas" | null;
   masuk_status?: "belum" | "diajukan" | null;
   alasan_kembali?: string | null;
+  kembali_status?: "belum" | "diajukan" | null;
+  alasan_minta_kembali?: string | null;
   supplier: { nama: string } | null;
 };
 
@@ -49,6 +51,9 @@ function statusBaris(row: Pb, catatan: Record<string, CatatanPb>) {
   }
   if (c?.perluUbah && row.persetujuan === "belum") return { judul: "Belum diajukan", detail: "Masih ada stok yang perlu diubah", kelas: "text-amber-800" };
   if (c?.siapAjukan) return { judul: "Belum diajukan", detail: "Stok sudah disetujui. Segera ajukan.", kelas: "text-amber-800" };
+  if ((row.persetujuan === "diajukan" || row.persetujuan === "disetujui") && row.kembali_status === "diajukan") {
+    return { judul: "Menunggu acc kembali", detail: (row.alasan_minta_kembali ?? "").trim() || "Kepala toko ACC supaya pesanan kembali ke pengisian", kelas: "text-amber-800" };
+  }
   if (row.persetujuan === "disetujui" && row.masuk_status === "diajukan") {
     return { judul: "Menunggu acc masuk", detail: "Kepala toko menyetujui dari menu keputusan", kelas: "text-amber-800" };
   }
@@ -127,7 +132,7 @@ export default function PesananPembelianPage() {
     setMemuat(true);
     let q = db()
       .from("pesanan_pembelian")
-      .select("id,nomor_pb,tanggal,total,persetujuan,cara_bayar,bayar_status,masuk_status,alasan_kembali,supplier(nama)")
+      .select("id,nomor_pb,tanggal,total,persetujuan,cara_bayar,bayar_status,masuk_status,alasan_kembali,kembali_status,alasan_minta_kembali,supplier(nama)")
       .eq("status", "menunggu");
     if (dari) q = q.gte("tanggal", dari);
     if (sampai) q = q.lte("tanggal", sampai);
@@ -138,6 +143,17 @@ export default function PesananPembelianPage() {
         if (batal) return;
         let dataAkhir = data;
         let gagal = err;
+        if (gagal && /kembali_status|alasan_minta_kembali/i.test(gagal.message)) {
+          let ulang = db()
+            .from("pesanan_pembelian")
+            .select("id,nomor_pb,tanggal,total,persetujuan,cara_bayar,bayar_status,masuk_status,alasan_kembali,supplier(nama)")
+            .eq("status", "menunggu");
+          if (dari) ulang = ulang.gte("tanggal", dari);
+          if (sampai) ulang = ulang.lte("tanggal", sampai);
+          const hasil = await ulang.order("tanggal", { ascending: false }).order("id").limit(dari || sampai ? 500 : 200);
+          dataAkhir = hasil.data as typeof data;
+          gagal = hasil.error;
+        }
         if (gagal && /masuk_status/i.test(gagal.message)) {
           let ulang = db()
             .from("pesanan_pembelian")
@@ -244,16 +260,17 @@ export default function PesananPembelianPage() {
     : rows;
   const hariIni = todayIso();
   const siapAjukan = rows.filter((row) => catatan[row.id]?.siapAjukan && row.tanggal <= hariIni);
-  const siapCetak = rows.filter((row) => row.persetujuan === "disetujui" && row.tanggal <= hariIni);
+  const siapCetak = rows.filter((row) => row.persetujuan === "disetujui" && row.kembali_status !== "diajukan" && row.tanggal <= hariIni);
+  const mintaKembali = rows.filter((row) => row.kembali_status === "diajukan" && row.tanggal <= hariIni);
 
   useEffect(() => {
     if (memuat || pengingatAwal.current || tambah || ubahId) return;
-    if (siapAjukan.length === 0 && siapCetak.length === 0) return;
+    if (siapAjukan.length === 0 && siapCetak.length === 0 && mintaKembali.length === 0) return;
     pengingatAwal.current = true;
     setPengingat(true);
-  }, [memuat, tambah, ubahId, siapAjukan.length, siapCetak.length]);
+  }, [memuat, tambah, ubahId, siapAjukan.length, siapCetak.length, mintaKembali.length]);
 
-  function selesai(hasil: { nomor: string; pembelianId?: string; persetujuan?: "belum" | "diajukan" | "disetujui"; dihapus?: boolean; mintaStok?: boolean; tetapBuka?: boolean; masukDiajukan?: boolean }) {
+  function selesai(hasil: { nomor: string; pembelianId?: string; persetujuan?: "belum" | "diajukan" | "disetujui"; dihapus?: boolean; mintaStok?: boolean; tetapBuka?: boolean; masukDiajukan?: boolean; mintaKembali?: boolean; batalMintaKembali?: boolean; tolakMintaKembali?: boolean }) {
     if (hasil.tetapBuka) {
       setSegar((n) => n + 1);
       return;
@@ -264,6 +281,8 @@ export default function PesananPembelianPage() {
       ? `${hasil.nomor} dihapus.`
       : hasil.mintaStok
       ? `${hasil.nomor} menunggu persetujuan perubahan stok di menu Persediaan.`
+      : hasil.mintaKembali
+      ? `${hasil.nomor} menunggu ACC kepala toko. Setelah di-ACC, pesanan kembali ke pengisian.`
       : hasil.masukDiajukan
       ? `${hasil.nomor} menunggu persetujuan kepala toko. Setelah disetujui, pesanan langsung masuk pembelian.`
       : hasil.pembelianId
@@ -296,9 +315,9 @@ export default function PesananPembelianPage() {
       <p className="mb-4 max-w-2xl text-sm text-gray-500">
         Pesanan ke supplier. Tunai atau transfer masuk pembelian setelah nota, bukti bayar, dan foto penerimaan lengkap. Hutang cukup nota dan foto penerimaan.
       </p>
-      {(siapAjukan.length > 0 || siapCetak.length > 0) && (
+      {(siapAjukan.length > 0 || siapCetak.length > 0 || mintaKembali.length > 0) && (
         <button type="button" onClick={() => setPengingat(true)} className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm font-medium text-amber-900">
-          Pengingat ({siapAjukan.length + siapCetak.length})
+          Pengingat ({siapAjukan.length + siapCetak.length + mintaKembali.length})
         </button>
       )}
       {error && <p className="mb-3 text-sm text-red-600">{error}</p>}
@@ -371,7 +390,7 @@ export default function PesananPembelianPage() {
         </div>
       )}
 
-      {pengingat && !tambah && !ubahId && (siapAjukan.length > 0 || siapCetak.length > 0) && (
+      {pengingat && !tambah && !ubahId && (siapAjukan.length > 0 || siapCetak.length > 0 || mintaKembali.length > 0) && (
         <div className="fixed inset-0 z-40 flex items-start justify-center overflow-y-auto bg-black/40 p-4">
           <div className="mt-16 w-full max-w-lg rounded-xl bg-white p-5 shadow-xl">
             <div className="mb-3 flex items-start justify-between gap-3">
@@ -386,6 +405,19 @@ export default function PesananPembelianPage() {
                 <p className="text-sm text-gray-700">Perubahan stok sudah disetujui. Cek pesanan ini, lalu segera ajukan ke kepala toko.</p>
                 <div className="mt-2 space-y-2">
                   {siapAjukan.map((row) => (
+                    <button key={row.id} type="button" onClick={() => { setPengingat(false); setUbahId(row.id); }} className="flex w-full items-center justify-between rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-left text-sm">
+                      <span className="font-medium text-gray-900">{row.nomor_pb} · {row.supplier?.nama ?? "Supplier"}</span>
+                      <span className="text-orange-700">Buka</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {mintaKembali.length > 0 && (
+              <div className="mb-4">
+                <p className="text-sm text-gray-700">Ada permintaan dikembalikan. Kepala toko ACC dari pesanan ini, lalu pesanan kembali ke pengisian.</p>
+                <div className="mt-2 space-y-2">
+                  {mintaKembali.map((row) => (
                     <button key={row.id} type="button" onClick={() => { setPengingat(false); setUbahId(row.id); }} className="flex w-full items-center justify-between rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-left text-sm">
                       <span className="font-medium text-gray-900">{row.nomor_pb} · {row.supplier?.nama ?? "Supplier"}</span>
                       <span className="text-orange-700">Buka</span>
